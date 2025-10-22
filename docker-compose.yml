@@ -23,6 +23,8 @@ services:
   clickhouse:
     container_name: clickhouse
     image: clickhouse/clickhouse-server:25.4.2
+    ports:
+      - "8124:8123"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
     configs:
