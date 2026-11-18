@@ -204,7 +204,7 @@ export function LandingPageTemplate({ title, subtitle, showEUFlag = true }: Land
               <div className="flex items-end px-5 pb-14 pt-5 lg:pt-8 sm:px-8 lg:col-span-5 lg:px-10 lg:pb-16">
                 <p className="max-w-md text-lg leading-8 text-neutral-600 dark:text-neutral-400 text-pretty">
                   {t(
-                    "Capture every interaction automatically, watch the sessions behind it, then measure what converts and how fast it feels."
+                    "Capture pageviews and interactions, watch the sessions behind them, then measure what converts and how fast it feels."
                   )}
                 </p>
               </div>

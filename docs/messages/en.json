@@ -200,7 +200,6 @@
   "Sx-ZtL": "Contact us at",
   "T0PIgk": "takes one script tag, or install @rybbit/js from npm. Most sites are collecting data in under 5 minutes, and the docs and support are there if you get stuck.",
   "T3VKLM": "Everything behind one script tag.",
-  "TGRfv1": "Every visitor is anonymous by default, and IDs are re-salted daily so no one is tracked across days.",
   "T_yWuy": "Full API access to query your data and build custom integrations.",
   "TySFLg": "Up to {count}",
   "TzhzIH": "Creators",
@@ -209,7 +208,6 @@
   "UHOrJ-": "Bot blocking",
   "ULRaOP": "Included",
   "UYVFhG": "Analytics API",
-  "UzdW4t": "Capture every interaction automatically, watch the sessions behind it, then measure what converts and how fast it feels.",
   "VKfWR3": "Recommended",
   "VWP8tD": "Startups",
   "VbSu0i": "Brand Kit",
@@ -422,5 +420,7 @@
   "zJ-cfR": "Included in each plan",
   "zKnWXq": "Bot Detection",
   "zNqZ6o": "User sessions",
-  "zOvqpE": "SVG"
+  "zOvqpE": "SVG",
+  "b8rrb7": "Capture pageviews and interactions, watch the sessions behind them, then measure what converts and how fast it feels.",
+  "bU7YBb": "Every visitor is anonymous by default, and an optional daily salt stops anyone being tracked across days."
 }
