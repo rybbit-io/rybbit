@@ -14,6 +14,7 @@ vi.mock("../../db/clickhouse/queryUser.js", async importOriginal => ({
 }));
 vi.mock("../../lib/auth-utils.js", () => ({ getOrganizationSitesForCaller: mocks.getOrganizationSitesForCaller }));
 
+import { extractSql } from "./generateCustomQuery.js";
 import { runCustomQuery } from "./runCustomQuery.js";
 import { runDashboardCardQuery } from "./runDashboardCardQuery.js";
 
@@ -104,5 +105,68 @@ describe.each(["/organizations/org-1/query", "/sites/1/run-card"])("custom SQL r
       maxExecutionTimeSeconds: 60,
       maxRows: 1000,
     });
+  });
+});
+
+// The regex extractSql used before it became an indexOf scan. Kept as the
+// oracle: both must return the same SQL for every completion.
+function legacyExtractSql(content: string) {
+  const trimmed = content.trim();
+  const fencedSql = trimmed.match(/```(?:sql)?\s*([\s\S]*?)```/i);
+  const sql = fencedSql?.[1] ?? trimmed;
+  return sql
+    .replace(/^sql\s*:/i, "")
+    .trim()
+    .replace(/;+$/g, "")
+    .trim();
+}
+
+describe("extractSql fence handling", () => {
+  it.each([
+    ["plain SQL", "SELECT 1"],
+    ["sql fence", "```sql\nSELECT 1\n```"],
+    ["untagged fence", "```\nSELECT 1\n```"],
+    ["uppercase tag", "```SQL\nSELECT 1;\n```"],
+    ["prose around the fence", "Here you go:\n```sql\nSELECT 1\n```\nHope that helps."],
+    ["two fences, first wins", "```sql\nSELECT 1\n```\n```sql\nSELECT 2\n```"],
+    ["empty fence", "``````"],
+    ["empty tagged fence", "```sql```"],
+    ["tag fused to the query", "```sqlSELECT 1```"],
+    ["unclosed fence", "```sql\nSELECT 1"],
+    ["four backticks, no closing fence", "````\nSELECT 1"],
+    ["fence closer shares no backticks with opener", "```SELECT 1``"],
+    ["sql: prefix without a fence", "sql: SELECT 1;"],
+    ["sql: prefix inside a fence", "```\nsql: SELECT 1\n```"],
+    ["unicode whitespace after the tag", "```sql\u00a0\u2003SELECT 1```"],
+    ["only whitespace", "   \n  "],
+  ])("matches the previous regex: %s", (_name, input) => {
+    expect(extractSql(input)).toBe(legacyExtractSql(input));
+  });
+
+  it("returns the fenced query for the common shapes", () => {
+    expect(extractSql("```sql\nSELECT 1\n```")).toBe("SELECT 1");
+    expect(extractSql("Sure:\n```\nSELECT 2;\n```\nDone")).toBe("SELECT 2");
+    expect(extractSql("```sql\nSELECT 3")).toBe("```sql\nSELECT 3");
+  });
+
+  it("matches the previous regex on every short string over a fence-heavy alphabet", () => {
+    const alphabet = ["`", "```", "sql", "SQL", " ", "\n", "x", ";", ":"];
+    let level = [""];
+    const inputs: string[] = [""];
+    for (let length = 0; length < 5; length++) {
+      level = level.flatMap(prefix => alphabet.map(piece => prefix + piece));
+      inputs.push(...level);
+    }
+    expect(inputs.length).toBeGreaterThan(5000);
+    for (const input of inputs) {
+      expect(extractSql(input), JSON.stringify(input)).toBe(legacyExtractSql(input));
+    }
+  });
+
+  it("parses an unclosed fence followed by 50k spaces in linear time", () => {
+    const input = "```" + " ".repeat(50_000) + "x";
+    const start = performance.now();
+    expect(extractSql(input)).toBe(input);
+    expect(performance.now() - start).toBeLessThan(25);
   });
 });
