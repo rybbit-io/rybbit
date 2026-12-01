@@ -100,7 +100,7 @@ export function clearSelfReferrer(referrer: string, hostname: string): string {
 
   try {
     const referrerUrl = new URL(referrer);
-    if (referrerUrl.hostname === hostname) {
+    if (referrerUrl.hostname.replace(/^www\./, "") === hostname.replace(/^www\./, "")) {
       // Internal navigation, clear the referrer
       return "";
     }
