@@ -261,7 +261,9 @@
   "acKsO7": "has a setup guide for each.",
   "an-aE-": "Input change",
   "asqGnV": "Solutions",
+  "b8rrb7": "Capture pageviews and interactions, watch the sessions behind them, then measure what converts and how fast it feels.",
   "bCNFxe": "The metrics you check first (visitors, pages, sources, devices) in real time and clickable to filter.",
+  "bU7YBb": "Every visitor is anonymous by default, and an optional daily salt stops anyone being tracked across days.",
   "bnhHP6": "Web Analytics",
   "btihtD": "Journey",
   "bwQ-bu": "Data anonymization",
@@ -420,7 +422,5 @@
   "zJ-cfR": "Included in each plan",
   "zKnWXq": "Bot Detection",
   "zNqZ6o": "User sessions",
-  "zOvqpE": "SVG",
-  "b8rrb7": "Capture pageviews and interactions, watch the sessions behind them, then measure what converts and how fast it feels.",
-  "bU7YBb": "Every visitor is anonymous by default, and an optional daily salt stops anyone being tracked across days."
+  "zOvqpE": "SVG"
 }
