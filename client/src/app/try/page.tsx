@@ -19,7 +19,7 @@ import { isValidDomain, normalizeDomain } from "../../lib/utils";
  * Landing-page entry point: /try?domain=example.com creates an owner-less site
  * and drops the visitor straight into its private-link dashboard. They claim it
  * from the banner there. Without a usable domain, or on failure, this page
- * shows the same input so the visitor can retry.
+ * shows the same input so the visitor can retry. Cloud only.
  */
 function TryPageContent() {
   const t = useExtracted();
@@ -131,9 +131,7 @@ function TryPageContent() {
           <AuthError error={error} />
 
           <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            {IS_CLOUD
-              ? t("Your dashboard stays open for 24 hours. Claim it with a free 7-day trial to keep it.")
-              : t("Your dashboard stays open for 24 hours. Create an account to keep it.")}
+            {t("Your dashboard stays open for 24 hours. Claim it with a free 7-day trial to keep it.")}
           </p>
         </form>
       </div>
@@ -141,7 +139,17 @@ function TryPageContent() {
   );
 }
 
+// Unclaimed sites are a Rybbit Cloud flow; self-hosted installs sign up instead.
+function SignupRedirect() {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace("/signup");
+  }, [router]);
+  return null;
+}
+
 export default function TryPage() {
+  if (!IS_CLOUD) return <SignupRedirect />;
   return (
     <Suspense fallback={null}>
       <TryPageContent />
