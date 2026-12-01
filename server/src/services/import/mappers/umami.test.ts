@@ -161,6 +161,7 @@ describe("UmamiImportMapper", () => {
           ["Windows 8", "8"],
           ["Windows Vista", "Vista"],
           ["Windows XP", "XP"],
+          ["Windows ME", "ME"],
         ];
         for (const [os, version] of cases) {
           const result = UmamiImportMapper.transform([makeEvent({ os })], 1, "i");

@@ -34,7 +34,7 @@ export class UmamiImportMapper {
       return UmamiImportMapper.browserMap[key] ?? browser;
     });
 
-  private static readonly windowsVersionRegex = /^windows (\d+(?:\.\d+)?|xp|vista)$/i;
+  private static readonly windowsVersionRegex = /^windows (\d+(?:\.\d+)?|xp|vista|me)$/i;
 
   private static readonly osMap: Record<string, string> = {
     "windows server 2003": "Windows",
@@ -119,7 +119,8 @@ export class UmamiImportMapper {
   // Match case-insensitively like osMap does — raw umami exports vary in casing.
   private static deriveOsVersion(rawOs: string): string {
     const version = UmamiImportMapper.windowsVersionRegex.exec(rawOs)?.[1] ?? "";
-    return version.toLowerCase() === "xp" ? "XP" : version.toLowerCase() === "vista" ? "Vista" : version;
+    const lower = version.toLowerCase();
+    return lower === "xp" ? "XP" : lower === "vista" ? "Vista" : lower === "me" ? "ME" : version;
   }
 
   static transform(events: UmamiEvent[], site: number, importId: string): RybbitEvent[] {
