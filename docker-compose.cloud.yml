@@ -2,7 +2,7 @@
 
 services:
   caddy:
-    image: caddy:2.10.0
+    image: caddy:2.11.9
     container_name: caddy
     restart: unless-stopped
     ports:
