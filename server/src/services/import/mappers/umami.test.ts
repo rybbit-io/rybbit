@@ -155,6 +155,20 @@ describe("UmamiImportMapper", () => {
         }
       });
 
+      it("should map other Windows releases to Windows with their version", () => {
+        const cases: Array<[string, string]> = [
+          ["Windows 8.1", "8.1"],
+          ["Windows 8", "8"],
+          ["Windows Vista", "Vista"],
+          ["Windows XP", "XP"],
+        ];
+        for (const [os, version] of cases) {
+          const result = UmamiImportMapper.transform([makeEvent({ os })], 1, "i");
+          expect(result[0].operating_system).toBe("Windows");
+          expect(result[0].operating_system_version).toBe(version);
+        }
+      });
+
       it("should derive an empty version for all other operating systems", () => {
         for (const os of ["Mac OS", "Linux", "Android OS", "Windows Server 2003", "iOS"]) {
           const result = UmamiImportMapper.transform([makeEvent({ os })], 1, "i");
