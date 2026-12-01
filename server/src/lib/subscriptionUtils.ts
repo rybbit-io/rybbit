@@ -41,6 +41,16 @@ export interface StripeSubscriptionInfo {
   cancelAtPeriodEnd: boolean;
   createdAt: Date;
   trialEnd?: Date;
+  /**
+   * What the next renewal costs after the subscription's discounts, in cents before tax. Only
+   * set when a discount applies and the lookup expanded the discounts (the per-customer one).
+   */
+  discountedAmount?: number;
+  /**
+   * Set while Stripe is retrying a failed renewal and the plan is kept on meanwhile (see
+   * PAST_DUE_GRACE_DAYS). `status` reads "active" then: the plan works as usual.
+   */
+  pastDue?: PastDuePayment;
 }
 
 /**
@@ -63,6 +73,25 @@ export interface TrialGrace {
   retryingPayment: boolean;
 }
 
+/**
+ * A plan that has been paid for before stays on while Stripe retries a failed renewal, for up
+ * to this long after the unpaid invoice was issued. Stripe gives up and cancels well within
+ * that (its retries run for about two weeks); the cap is for a subscription Stripe is set to
+ * leave past due instead.
+ */
+export const PAST_DUE_GRACE_DAYS = 21;
+
+/**
+ * A card subscription whose latest charge failed and that Stripe is still retrying. The app
+ * asks the organization's owners to update the card. A plan that has been paid for before
+ * stays on meanwhile; a trial whose first charge failed is on the free tier, in its grace period.
+ */
+export interface PastDuePayment {
+  subscriptionId: string;
+  /** The plan being charged for, when its price is one of ours. */
+  planName: string | null;
+}
+
 export interface FreeSubscriptionInfo {
   source: "free";
   eventLimit: number;
@@ -71,6 +100,8 @@ export interface FreeSubscriptionInfo {
   status: "free";
   /** Set while the organization is in the grace period after an unpaid trial. */
   trialGrace?: TrialGrace;
+  /** Set while Stripe is retrying a failed charge on the organization's subscription. */
+  pastDue?: PastDuePayment;
 }
 
 export interface OverrideSubscriptionInfo {
@@ -156,67 +187,83 @@ export async function getAppSumoSubscription(
   }
 }
 
+/** The organization's own plan columns. A custom plan, then a plan override, outrank every other source. */
+export type OrgPlanFields = Pick<typeof organization.$inferSelect, "customPlan" | "planOverride">;
+
+/**
+ * Reads the organization's custom plan and plan override in one query. Null when the
+ * organization doesn't exist, or (without `throwOnError`) when the read fails.
+ */
+async function getOrgPlanFields(
+  organizationId: string,
+  { throwOnError = false }: LookupOptions = {}
+): Promise<OrgPlanFields | null> {
+  try {
+    const [org] = await db
+      .select({ customPlan: organization.customPlan, planOverride: organization.planOverride })
+      .from(organization)
+      .where(eq(organization.id, organizationId))
+      .limit(1);
+    return org ?? null;
+  } catch (error) {
+    console.error("Error checking custom plan and plan override:", error);
+    if (throwOnError) throw error;
+    return null;
+  }
+}
+
+function overrideSubscriptionFrom(planOverride: string | null | undefined): OverrideSubscriptionInfo | null {
+  if (!planOverride) {
+    return null;
+  }
+
+  // Check if it's an AppSumo tier override (e.g., "appsumo-1" through "appsumo-7")
+  const appsumoMatch = planOverride.match(/^appsumo-([1-7])$/);
+  if (appsumoMatch) {
+    const tier = appsumoMatch[1] as keyof typeof APPSUMO_TIER_LIMITS;
+    const eventLimit = APPSUMO_TIER_LIMITS[tier];
+
+    return {
+      source: "override",
+      planName: planOverride,
+      eventLimit,
+      replayLimit: APPSUMO_REPLAY_LIMITS[tier] ?? 0,
+      periodStart: getStartOfMonth(),
+      status: "active",
+      interval: "lifetime",
+      cancelAtPeriodEnd: false,
+    };
+  }
+
+  // Look up plan details from the plan name (Stripe plans)
+  const planDetails = getStripePrices().find((plan: StripePlan) => plan.name === planOverride);
+
+  if (!planDetails) {
+    console.error("Plan override not found in price list:", planOverride);
+    return null;
+  }
+
+  return {
+    source: "override",
+    planName: planDetails.name,
+    eventLimit: planDetails.limits.events,
+    replayLimit: planDetails.limits.replays,
+    periodStart: getStartOfMonth(),
+    status: "active",
+    interval: planDetails.interval,
+    cancelAtPeriodEnd: false,
+  };
+}
+
 /**
  * Gets plan override subscription info for an organization
  * @returns Override subscription info or null if no override set
  */
 export async function getOverrideSubscription(
   organizationId: string,
-  { throwOnError = false }: LookupOptions = {}
+  lookup: LookupOptions = {}
 ): Promise<OverrideSubscriptionInfo | null> {
-  try {
-    const orgResult = await db
-      .select({ planOverride: organization.planOverride })
-      .from(organization)
-      .where(eq(organization.id, organizationId))
-      .limit(1);
-
-    const org = orgResult[0];
-    if (!org?.planOverride) {
-      return null;
-    }
-
-    // Check if it's an AppSumo tier override (e.g., "appsumo-1" through "appsumo-7")
-    const appsumoMatch = org.planOverride.match(/^appsumo-([1-7])$/);
-    if (appsumoMatch) {
-      const tier = appsumoMatch[1] as keyof typeof APPSUMO_TIER_LIMITS;
-      const eventLimit = APPSUMO_TIER_LIMITS[tier];
-
-      return {
-        source: "override",
-        planName: org.planOverride,
-        eventLimit,
-        replayLimit: APPSUMO_REPLAY_LIMITS[tier] ?? 0,
-        periodStart: getStartOfMonth(),
-        status: "active",
-        interval: "lifetime",
-        cancelAtPeriodEnd: false,
-      };
-    }
-
-    // Look up plan details from the plan name (Stripe plans)
-    const planDetails = getStripePrices().find((plan: StripePlan) => plan.name === org.planOverride);
-
-    if (!planDetails) {
-      console.error("Plan override not found in price list:", org.planOverride);
-      return null;
-    }
-
-    return {
-      source: "override",
-      planName: planDetails.name,
-      eventLimit: planDetails.limits.events,
-      replayLimit: planDetails.limits.replays,
-      periodStart: getStartOfMonth(),
-      status: "active",
-      interval: planDetails.interval,
-      cancelAtPeriodEnd: false,
-    };
-  } catch (error) {
-    console.error("Error checking plan override:", error);
-    if (throwOnError) throw error;
-    return null;
-  }
+  return overrideSubscriptionFrom((await getOrgPlanFields(organizationId, lookup))?.planOverride);
 }
 
 /**
@@ -242,6 +289,7 @@ export function invalidateStripeSubscriptionCache(stripeCustomerId: string | nul
     stripeSubscriptionCache.delete(stripeCustomerId);
     subscriptionHistoryCache.delete(stripeCustomerId);
     subscriptionPaidCache.delete(stripeCustomerId);
+    unpaidSinceCache.delete(stripeCustomerId);
   }
   // Also drop the account-wide snapshot so admin/cron reads pick up the change promptly.
   allStripeSubscriptionsCache = null;
@@ -330,7 +378,8 @@ export async function getAllStripeSubscriptionsByCustomer(): Promise<Map<string,
 
 /**
  * Resolves a customer's StripeSubscriptionInfo from a bulk snapshot, applying the same
- * active/trialing-only semantics as getStripeSubscription (canceled/past_due → no sub → free).
+ * active/trialing-only semantics as getStripeSubscription. Canceled and past-due subscriptions
+ * are none; getBestSubscriptionFromStripeSub keeps a paid plan on while it is past due.
  */
 export function stripeSubscriptionInfoFromSnapshot(
   snapshot: Map<string, Stripe.Subscription>,
@@ -487,7 +536,8 @@ async function fetchStripeSubscription(stripeCustomerId: string): Promise<Stripe
     customer: stripeCustomerId,
     status: "all",
     limit: 100,
-    expand: ["data.plan.product"],
+    // Discounts so the billing page can show what the customer actually pays
+    expand: ["data.plan.product", "data.discounts"],
   });
 
   // The same pick the bulk snapshot makes, so both paths agree on the grace period.
@@ -508,6 +558,19 @@ async function fetchStripeSubscription(stripeCustomerId: string): Promise<Stripe
 }
 
 const LAPSED_STATUSES = new Set<Stripe.Subscription.Status>(["canceled", "past_due", "unpaid"]);
+
+/**
+ * The failed charge Stripe is retrying on a subscription, if any. Invoiced subscriptions
+ * (send_invoice) go past due when an invoice is late; there is no card to update for those.
+ */
+export function pastDuePayment(subscription: Stripe.Subscription | null | undefined): PastDuePayment | null {
+  if (!subscription || subscription.status !== "past_due" || subscription.collection_method === "send_invoice") {
+    return null;
+  }
+  const priceId = subscription.items?.data[0]?.price.id;
+  const plan = getStripePrices().find((p: StripePlan) => p.priceId === priceId);
+  return { subscriptionId: subscription.id, planName: plan?.name ?? null };
+}
 
 /**
  * The grace period a lapsed subscription would earn from its trial: the trial ended (or was
@@ -581,6 +644,66 @@ async function subscriptionWasPaid(subscription: Stripe.Subscription): Promise<b
   return value;
 }
 
+const unpaidSinceCache = new Map<string, { subscriptionId: string; value: number | null; expiresAt: number }>();
+
+/**
+ * When the oldest invoice Stripe is still collecting on the subscription was issued, in unix
+ * seconds. The billing period can't answer this: it keeps advancing while nothing is paid.
+ */
+async function unpaidSince(subscription: Stripe.Subscription): Promise<number | null> {
+  if (!stripe) {
+    return null;
+  }
+  const customerId = typeof subscription.customer === "string" ? subscription.customer : subscription.customer.id;
+  const cached = unpaidSinceCache.get(customerId);
+  if (cached && cached.subscriptionId === subscription.id && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
+  const invoices = await stripe.invoices.list({ subscription: subscription.id, status: "open", limit: 100 });
+  const value = invoices.data.length > 0 ? Math.min(...invoices.data.map(invoice => invoice.created)) : null;
+  unpaidSinceCache.set(customerId, {
+    subscriptionId: subscription.id,
+    value,
+    expiresAt: Date.now() + UNPAID_CACHE_TTL_MS,
+  });
+  return value;
+}
+
+/**
+ * The plan a past-due subscription keeps while Stripe retries the card: only one that has taken
+ * a payment before (a trial whose first charge failed gets the trial grace period instead), and
+ * only for PAST_DUE_GRACE_DAYS.
+ */
+async function resolvePastDuePlan(
+  subscription: Stripe.Subscription | null | undefined,
+  { throwOnError = false }: LookupOptions = {}
+): Promise<StripeSubscriptionInfo | null> {
+  const pastDue = IS_CLOUD ? pastDuePayment(subscription) : null;
+  // A price that isn't one of ours has no limits to keep on.
+  if (!subscription || !pastDue?.planName) {
+    return null;
+  }
+  const plan = buildStripeSubscriptionInfo(subscription);
+  if (!plan) {
+    return null;
+  }
+  try {
+    if (!(await subscriptionWasPaid(subscription))) {
+      return null;
+    }
+    const since = (await unpaidSince(subscription)) ?? subscription.items.data[0].current_period_start;
+    if (Date.now() / 1000 - since > PAST_DUE_GRACE_DAYS * 86_400) {
+      return null;
+    }
+  } catch (error) {
+    logger.error({ err: error, subscriptionId: subscription.id }, "Error checking a past-due subscription's invoices");
+    if (throwOnError) throw error;
+    return null;
+  }
+  return { ...plan, status: "active", pastDue };
+}
+
 /** The grace period the customer's lapsed trial gives them right now, if any. */
 async function resolveTrialGrace(
   subscription: Stripe.Subscription | null | undefined,
@@ -600,6 +723,34 @@ async function resolveTrialGrace(
     if (throwOnError) throw error;
     return null;
   }
+}
+
+/**
+ * The price of the subscription's next renewal after its discounts, in cents before tax, or
+ * undefined when no discount applies or the discounts weren't expanded. Discounts that end
+ * before the renewal are left out.
+ */
+export function discountedAmount(subscription: Stripe.Subscription): number | undefined {
+  const item = subscription.items.data[0];
+  const unitAmount = item?.price.unit_amount;
+  if (unitAmount == null) {
+    return undefined;
+  }
+  const discounts = (subscription.discounts ?? []).filter(
+    (d): d is Stripe.Discount => typeof d !== "string" && (!d.end || d.end > item.current_period_end)
+  );
+  if (discounts.length === 0) {
+    return undefined;
+  }
+  let amount = unitAmount * (item.quantity ?? 1);
+  for (const { coupon } of discounts) {
+    if (coupon.percent_off) {
+      amount -= Math.round((amount * coupon.percent_off) / 100);
+    } else if (coupon.amount_off) {
+      amount -= coupon.amount_off;
+    }
+  }
+  return Math.max(0, amount);
 }
 
 /**
@@ -640,6 +791,8 @@ function buildStripeSubscriptionInfo(subscription: Stripe.Subscription): StripeS
     };
   }
 
+  const discounted = discountedAmount(subscription);
+
   // Determine period start
   const currentMonthStart = DateTime.now().startOf("month");
   const subscriptionStartDate = DateTime.fromSeconds(subscriptionItem.current_period_start);
@@ -662,6 +815,25 @@ function buildStripeSubscriptionInfo(subscription: Stripe.Subscription): StripeS
     cancelAtPeriodEnd: subscription.cancel_at_period_end,
     createdAt: new Date(subscription.created * 1000),
     ...(isTrial && subscription.trial_end ? { trialEnd: new Date(subscription.trial_end * 1000) } : {}),
+    ...(discounted !== undefined && { discountedAmount: discounted }),
+  };
+}
+
+function customPlanSubscriptionFrom(cp: OrgPlanFields["customPlan"] | undefined): CustomPlanSubscriptionInfo | null {
+  if (!cp) {
+    return null;
+  }
+
+  return {
+    source: "custom",
+    planName: "custom",
+    eventLimit: cp.events,
+    memberLimit: cp.members ?? null,
+    siteLimit: cp.websites ?? null,
+    periodStart: getStartOfMonth(),
+    status: "active",
+    interval: "lifetime",
+    cancelAtPeriodEnd: false,
   };
 }
 
@@ -671,38 +843,14 @@ function buildStripeSubscriptionInfo(subscription: Stripe.Subscription): StripeS
  */
 export async function getCustomPlanSubscription(
   organizationId: string,
-  { throwOnError = false }: LookupOptions = {}
+  lookup: LookupOptions = {}
 ): Promise<CustomPlanSubscriptionInfo | null> {
-  try {
-    const orgResult = await db
-      .select({ customPlan: organization.customPlan })
-      .from(organization)
-      .where(eq(organization.id, organizationId))
-      .limit(1);
+  return customPlanSubscriptionFrom((await getOrgPlanFields(organizationId, lookup))?.customPlan);
+}
 
-    const org = orgResult[0];
-    if (!org?.customPlan) {
-      return null;
-    }
-
-    const cp = org.customPlan;
-
-    return {
-      source: "custom",
-      planName: "custom",
-      eventLimit: cp.events,
-      memberLimit: cp.members ?? null,
-      siteLimit: cp.websites ?? null,
-      periodStart: getStartOfMonth(),
-      status: "active",
-      interval: "lifetime",
-      cancelAtPeriodEnd: false,
-    };
-  } catch (error) {
-    console.error("Error checking custom plan:", error);
-    if (throwOnError) throw error;
-    return null;
-  }
+/** The plan the organization's own columns set: its custom plan, else its override, else none. */
+function orgOwnPlan(fields: OrgPlanFields | null): CustomPlanSubscriptionInfo | OverrideSubscriptionInfo | null {
+  return customPlanSubscriptionFrom(fields?.customPlan) ?? overrideSubscriptionFrom(fields?.planOverride);
 }
 
 /**
@@ -713,20 +861,23 @@ export async function getCustomPlanSubscription(
 export async function getBestSubscription(
   organizationId: string,
   stripeCustomerId: string | null,
-  { throwOnStripeError = false, throwOnLookupError = false }: { throwOnStripeError?: boolean; throwOnLookupError?: boolean } = {}
+  {
+    throwOnStripeError = false,
+    throwOnLookupError = false,
+    orgPlan,
+  }: {
+    throwOnStripeError?: boolean;
+    throwOnLookupError?: boolean;
+    /** The organization's plan columns, when the caller already read its row (null: no such row). */
+    orgPlan?: OrgPlanFields | null;
+  } = {}
 ): Promise<SubscriptionInfo> {
   const lookup = { throwOnError: throwOnLookupError };
 
-  // Check custom plan first - highest priority
-  const customSub = await getCustomPlanSubscription(organizationId, lookup);
-  if (customSub) {
-    return customSub;
-  }
-
-  // Check override next
-  const overrideSub = await getOverrideSubscription(organizationId, lookup);
-  if (overrideSub) {
-    return overrideSub;
+  // Custom plan first, then override - both from the organization row
+  const ownPlan = orgOwnPlan(orgPlan !== undefined ? orgPlan : await getOrgPlanFields(organizationId, lookup));
+  if (ownPlan) {
+    return ownPlan;
   }
 
   // Get both subscription types
@@ -740,18 +891,27 @@ export async function getBestSubscription(
     return stripeState.value;
   }
 
+  const pastDuePlan = await resolvePastDuePlan(stripeState.latest, { throwOnError: throwOnStripe });
+  if (pastDuePlan) {
+    return pastDuePlan;
+  }
+
   if (appsumoSub) {
     return appsumoSub;
   }
 
-  return freeSubscription(await resolveTrialGrace(stripeState.latest, { throwOnError: throwOnStripe }));
+  return freeSubscription(
+    await resolveTrialGrace(stripeState.latest, { throwOnError: throwOnStripe }),
+    pastDuePayment(stripeState.latest)
+  );
 }
 
 /**
  * Like getBestSubscription, but uses an already-resolved Stripe subscription (e.g. from a bulk
  * account snapshot) instead of making a per-customer Stripe call. Used by callers that resolve
  * many orgs at once (admin endpoints, the usage cron). Pass the customer's raw subscription from
- * the snapshot as `latestStripeSub` to apply the grace period after an unpaid trial.
+ * the snapshot as `latestStripeSub` to apply the grace period after an unpaid trial and to keep
+ * a paid plan on while Stripe retries a failed renewal.
  * Priority: CustomPlan > Override > Stripe > AppSumo > Free.
  */
 export async function getBestSubscriptionFromStripeSub(
@@ -760,18 +920,18 @@ export async function getBestSubscriptionFromStripeSub(
   lookup: LookupOptions = {},
   latestStripeSub?: Stripe.Subscription | null
 ): Promise<SubscriptionInfo> {
-  const customSub = await getCustomPlanSubscription(organizationId, lookup);
-  if (customSub) {
-    return customSub;
-  }
-
-  const overrideSub = await getOverrideSubscription(organizationId, lookup);
-  if (overrideSub) {
-    return overrideSub;
+  const ownPlan = orgOwnPlan(await getOrgPlanFields(organizationId, lookup));
+  if (ownPlan) {
+    return ownPlan;
   }
 
   if (stripeSub) {
     return stripeSub;
+  }
+
+  const pastDuePlan = await resolvePastDuePlan(latestStripeSub, lookup);
+  if (pastDuePlan) {
+    return pastDuePlan;
   }
 
   const appsumoSub = await getAppSumoSubscription(organizationId, lookup);
@@ -779,7 +939,7 @@ export async function getBestSubscriptionFromStripeSub(
     return appsumoSub;
   }
 
-  return freeSubscription(await resolveTrialGrace(latestStripeSub, lookup));
+  return freeSubscription(await resolveTrialGrace(latestStripeSub, lookup), pastDuePayment(latestStripeSub));
 }
 
 /**
@@ -852,7 +1012,10 @@ export function siteRequiresPlan(
   return siteCreatedAt.slice(0, 10) >= FREE_PLAN_CUTOFF_DATE;
 }
 
-function freeSubscription(trial: { grace: TrialGrace; eventLimit: number } | null = null): FreeSubscriptionInfo {
+function freeSubscription(
+  trial: { grace: TrialGrace; eventLimit: number } | null = null,
+  pastDue: PastDuePayment | null = null
+): FreeSubscriptionInfo {
   return {
     source: "free",
     // The grace period keeps the trialed plan's allowance, so sites don't stop at the free one.
@@ -861,5 +1024,6 @@ function freeSubscription(trial: { grace: TrialGrace; eventLimit: number } | nul
     planName: "free",
     status: "free",
     ...(trial && { trialGrace: trial.grace }),
+    ...(pastDue && { pastDue }),
   };
 }

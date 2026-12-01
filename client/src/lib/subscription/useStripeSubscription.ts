@@ -14,6 +14,9 @@ export interface SubscriptionData {
   eventLimit: number;
   interval: string;
   cancelAtPeriodEnd: boolean;
+  // Paid plans with a discount (a promotion code or the AppSumo credit): what each renewal
+  // costs after it, in cents before tax.
+  discountedAmount?: number;
   isTrial?: boolean;
   trialDaysRemaining?: number;
   message?: string; // For expired trial message
@@ -21,6 +24,9 @@ export interface SubscriptionData {
   // Only on "free": false once the organization has had any subscription, so it is offered
   // plans instead of another trial (checkout skips the trial too).
   trialEligible?: boolean;
+  // Stripe is retrying a failed charge on this subscription, so the app asks for a new card.
+  // A plan that has been paid for before stays "active" meanwhile; otherwise the status is "free".
+  pastDue?: { subscriptionId: string; planName: string | null };
   memberLimit: number | null;
   siteLimit: number | null;
 }

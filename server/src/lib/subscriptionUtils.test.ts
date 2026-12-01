@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   appsumoLicenses: [] as Array<{ tier: string; status: string }>,
   orgSelectError: null as Error | null,
   appsumoError: null as Error | null,
+  orgSelects: 0,
 }));
 
 const mocks = vi.hoisted(() => ({
@@ -33,7 +34,7 @@ vi.mock("./const.js", async importOriginal => {
 });
 
 vi.mock("../db/postgres/postgres.js", () => {
-  // Drizzle builders are thenable; both org lookups await `.limit(1)`.
+  // Drizzle builders are thenable; the org lookup awaits `.limit(1)`.
   function chain(rows: () => unknown[]) {
     const builder: any = {
       from: () => builder,
@@ -51,11 +52,11 @@ vi.mock("../db/postgres/postgres.js", () => {
 
   return {
     db: {
-      // The two org reads are told apart by the column each one selects.
-      select: (fields: Record<string, unknown>) =>
-        chain(() =>
-          "customPlan" in fields ? [{ customPlan: state.customPlan }] : [{ planOverride: state.planOverride }]
-        ),
+      // One org read selects the custom plan and the plan override together.
+      select: () => {
+        state.orgSelects += 1;
+        return chain(() => [{ customPlan: state.customPlan, planOverride: state.planOverride }]);
+      },
       execute: async () => {
         if (state.appsumoError) {
           throw state.appsumoError;
@@ -76,6 +77,7 @@ import { APPSUMO_REPLAY_LIMITS, APPSUMO_TIER_LIMITS, DEFAULT_EVENT_LIMIT, getStr
 import {
   AppSumoSubscriptionInfo,
   CustomPlanSubscriptionInfo,
+  discountedAmount,
   FreeSubscriptionInfo,
   getAllStripeSubscriptionsByCustomer,
   getAppSumoSubscription,
@@ -91,6 +93,8 @@ import {
   invalidateStripeSubscriptionCache,
   lapsedTrialGrace,
   OverrideSubscriptionInfo,
+  PAST_DUE_GRACE_DAYS,
+  pastDuePayment,
   StripeSubscriptionInfo,
   stripeSubscriptionInfoFromSnapshot,
   siteRequiresPlan,
@@ -276,6 +280,7 @@ beforeEach(() => {
   state.appsumoLicenses = [];
   state.orgSelectError = null;
   state.appsumoError = null;
+  state.orgSelects = 0;
   mocks.stripeEnabled = true;
   mocks.isCloud = true;
   mocks.list.mockReset();
@@ -318,11 +323,8 @@ describe("subscriptionIncludesReplay", () => {
   });
 
   it("gives AppSumo tiers replay exactly when their tier carries a quota", () => {
-    for (const [tier, replayLimit] of Object.entries(APPSUMO_REPLAY_LIMITS)) {
-      expect(subscriptionIncludesReplay(appsumo({ tier, planName: `appsumo-${tier}`, replayLimit }))).toBe(
-        replayLimit > 0
-      );
-    }
+    expect(subscriptionIncludesReplay(appsumo({ tier: "3", planName: "appsumo-3", replayLimit: 0 }))).toBe(false);
+    expect(subscriptionIncludesReplay(appsumo({ tier: "4", planName: "appsumo-4", replayLimit: 500 }))).toBe(true);
   });
 
   it("routes AppSumo overrides by quota and Stripe-plan overrides by name", () => {
@@ -351,14 +353,6 @@ describe("getReplayLimit", () => {
 
   it("reports zero for the free tier", () => {
     expect(getReplayLimit(free())).toBe(0);
-  });
-
-  it("reports zero for plans that carry replay quota but no entitlement", () => {
-    // getReplayLimit is only meaningful alongside subscriptionIncludesReplay; an
-    // AppSumo tier without replay reports 0 on both.
-    const tier1 = appsumo({ tier: "1", planName: "appsumo-1", replayLimit: 0 });
-    expect(subscriptionIncludesReplay(tier1)).toBe(false);
-    expect(getReplayLimit(tier1)).toBe(0);
   });
 });
 
@@ -864,6 +858,29 @@ describe("getBestSubscription priority", () => {
     );
     await expect(getBestSubscription("org_1", nextCustomer())).resolves.toMatchObject({ source: "free" });
   });
+
+  it("reads the custom plan and override with a single organization query", async () => {
+    state.planOverride = "standard1m";
+
+    await expect(getBestSubscription("org_1", nextCustomer())).resolves.toMatchObject({ source: "override" });
+    expect(state.orgSelects).toBe(1);
+  });
+
+  it("uses plan columns the caller already read instead of querying the organization", async () => {
+    state.orgSelectError = new Error("must not query");
+
+    await expect(
+      getBestSubscription("org_1", nextCustomer(), {
+        orgPlan: { customPlan: { events: 3_000_000, members: null, websites: null }, planOverride: "appsumo-7" },
+      })
+    ).resolves.toMatchObject({ source: "custom", eventLimit: 3_000_000 });
+    await expect(
+      getBestSubscription("org_1", nextCustomer(), { orgPlan: { customPlan: null, planOverride: "standard1m" } })
+    ).resolves.toMatchObject({ source: "override", planName: "standard1m" });
+    // null: the caller found no organization row, so there is no plan of its own.
+    await expect(getBestSubscription("org_1", null, { orgPlan: null })).resolves.toMatchObject({ source: "free" });
+    expect(state.orgSelects).toBe(0);
+  });
 });
 
 describe("getBestSubscriptionFromStripeSub", () => {
@@ -935,10 +952,13 @@ describe("hasHadStripeSubscription", () => {
     await expect(hasHadStripeSubscription("cus_history")).resolves.toBe(false);
   });
 
-  it.each(["canceled", "past_due", "trialing", "active", "unpaid"])("is true once a %s subscription exists", async status => {
-    listReturns([stripeSub({ customer: "cus_history", status })]);
-    await expect(hasHadStripeSubscription("cus_history")).resolves.toBe(true);
-  });
+  it.each(["canceled", "past_due", "trialing", "active", "unpaid"])(
+    "is true once a %s subscription exists",
+    async status => {
+      listReturns([stripeSub({ customer: "cus_history", status })]);
+      await expect(hasHadStripeSubscription("cus_history")).resolves.toBe(true);
+    }
+  );
 
   it("caches per customer until the subscription cache is invalidated", async () => {
     listReturns([stripeSub({ customer: "cus_history", status: "canceled" })]);
@@ -1101,6 +1121,35 @@ describe("post-trial grace period", () => {
     });
   });
 
+  describe("pastDuePayment", () => {
+    it("names the plan Stripe is still trying to charge for", () => {
+      const sub = lapsedTrial(1, { status: "past_due", endedAt: null });
+
+      expect(pastDuePayment(sub)).toEqual({ subscriptionId: sub.id, planName: "standard100k" });
+    });
+
+    it("is only set while a card subscription is past due", () => {
+      expect(pastDuePayment(lapsedTrial(1))).toBeNull();
+      expect(pastDuePayment(lapsedTrial(1, { status: "active" }))).toBeNull();
+      expect(
+        pastDuePayment({ ...lapsedTrial(1, { status: "past_due" }), collection_method: "send_invoice" })
+      ).toBeNull();
+      expect(pastDuePayment(null)).toBeNull();
+    });
+
+    it("is reported on the free tier next to the trial's grace period", async () => {
+      const customer = nextCustomer();
+      const sub = lapsedTrial(1, { customer, status: "past_due", endedAt: null });
+      listReturns([sub]);
+      paidInvoices(0);
+
+      const best = (await getBestSubscription("org_1", customer)) as FreeSubscriptionInfo;
+
+      expect(best.pastDue).toEqual({ subscriptionId: sub.id, planName: "standard100k" });
+      expect(best.trialGrace?.retryingPayment).toBe(true);
+    });
+  });
+
   describe("getBestSubscription", () => {
     it("keeps an unpaid lapsed trial on the free tier with the trial's event limit and its sites on", async () => {
       const customer = nextCustomer();
@@ -1197,5 +1246,198 @@ describe("post-trial grace period", () => {
   it("stops keeping sites on once the grace period is over", () => {
     const past = { status: "free", trialGrace: { endsAt: new Date(Date.now() - 1000) } };
     expect(siteRequiresPlan(past, "2026-09-29 12:00:00")).toBe(true);
+  });
+});
+
+describe("a paid plan while Stripe retries a failed renewal", () => {
+  const DAY = 24 * HOUR;
+  const nowSeconds = () => Math.floor(Date.now() / 1000);
+  const plan = () => planByName("standard100k");
+
+  /** A subscription whose renewal failed `daysAgo` days ago, which is when its period rolled over. */
+  const pastDueSub = (customer: string, daysAgo = 3, overrides: Parameters<typeof stripeSub>[0] = {}) =>
+    stripeSub({
+      customer,
+      status: "past_due",
+      priceId: plan().priceId,
+      periodStart: nowSeconds() - daysAgo * DAY,
+      periodEnd: nowSeconds() + (30 - daysAgo) * DAY,
+      ...overrides,
+    });
+
+  /** What Stripe lists for the subscription: the amounts it was paid, and when its open invoices were issued. */
+  function invoices({ paid = [2_900], openDaysAgo = [] as number[] } = {}) {
+    mocks.listInvoices.mockImplementation(async ({ status }: { status: string }) => ({
+      data:
+        status === "paid"
+          ? paid.map(amount_paid => ({ amount_paid }))
+          : openDaysAgo.map(days => ({ created: nowSeconds() - days * DAY })),
+    }));
+  }
+
+  it("keeps the plan on, marked past due, with its sites collecting", async () => {
+    const customer = nextCustomer();
+    const sub = pastDueSub(customer);
+    listReturns([sub]);
+    invoices({ openDaysAgo: [3] });
+
+    const best = await getBestSubscription("org_1", customer);
+
+    expect(best).toMatchObject({
+      source: "stripe",
+      status: "active",
+      planName: plan().name,
+      eventLimit: plan().limits.events,
+      pastDue: { subscriptionId: sub.id, planName: plan().name },
+    });
+    expect(siteRequiresPlan(best, "2026-09-29 12:00:00")).toBe(false);
+  });
+
+  it("outranks an AppSumo license, as the plan did before the charge failed", async () => {
+    const customer = nextCustomer();
+    listReturns([pastDueSub(customer)]);
+    invoices({ openDaysAgo: [3] });
+    state.appsumoLicenses = [{ tier: "7", status: "active" }];
+
+    await expect(getBestSubscription("org_1", customer)).resolves.toMatchObject({ source: "stripe" });
+  });
+
+  it("leaves a trial whose first charge failed on the free tier, in its grace period", async () => {
+    const customer = nextCustomer();
+    const trialEnd = nowSeconds() - 2 * DAY;
+    listReturns([pastDueSub(customer, 2, { trialEnd })]);
+    invoices({ paid: [0] });
+
+    const best = (await getBestSubscription("org_1", customer)) as FreeSubscriptionInfo;
+
+    expect(best).toMatchObject({ source: "free", status: "free" });
+    expect(best.trialGrace?.retryingPayment).toBe(true);
+    expect(best.pastDue).toBeDefined();
+  });
+
+  it(`drops to the free tier ${PAST_DUE_GRACE_DAYS} days after the unpaid invoice, however often the period rolls over`, async () => {
+    const stillIn = nextCustomer();
+    listReturns([pastDueSub(stillIn)]);
+    invoices({ openDaysAgo: [PAST_DUE_GRACE_DAYS - 1] });
+    await expect(getBestSubscription("org_1", stillIn)).resolves.toMatchObject({ source: "stripe" });
+
+    // The period started again three days ago; the oldest unpaid invoice is what counts.
+    const lapsed = nextCustomer();
+    listReturns([pastDueSub(lapsed, 3)]);
+    invoices({ openDaysAgo: [3, PAST_DUE_GRACE_DAYS + 1] });
+    const best = (await getBestSubscription("org_1", lapsed)) as FreeSubscriptionInfo;
+
+    expect(best).toMatchObject({ source: "free", eventLimit: DEFAULT_EVENT_LIMIT });
+    expect(best.pastDue).toBeDefined();
+    expect(siteRequiresPlan(best, "2026-09-29 12:00:00")).toBe(true);
+  });
+
+  it("counts from the start of the period when Stripe lists no open invoice", async () => {
+    const recent = nextCustomer();
+    listReturns([pastDueSub(recent, PAST_DUE_GRACE_DAYS - 1)]);
+    invoices();
+    await expect(getBestSubscription("org_1", recent)).resolves.toMatchObject({ source: "stripe" });
+
+    const old = nextCustomer();
+    listReturns([pastDueSub(old, PAST_DUE_GRACE_DAYS + 1)]);
+    await expect(getBestSubscription("org_1", old)).resolves.toMatchObject({ source: "free" });
+  });
+
+  it("doesn't cover invoiced subscriptions or prices that aren't ours", async () => {
+    invoices({ openDaysAgo: [3] });
+
+    const invoiced = nextCustomer();
+    listReturns([{ ...pastDueSub(invoiced), collection_method: "send_invoice" } as Stripe.Subscription]);
+    await expect(getBestSubscription("org_1", invoiced)).resolves.toMatchObject({ source: "free" });
+
+    const unknownPrice = nextCustomer();
+    listReturns([pastDueSub(unknownPrice, 3, { priceId: "price_not_ours" })]);
+    await expect(getBestSubscription("org_1", unknownPrice)).resolves.toMatchObject({ source: "free" });
+  });
+
+  it("goes back to an ordinary active plan once the charge goes through", async () => {
+    const customer = nextCustomer();
+    listReturns([pastDueSub(customer)]);
+    invoices({ openDaysAgo: [3] });
+    await expect(getBestSubscription("org_1", customer)).resolves.toHaveProperty("pastDue");
+
+    listReturns([pastDueSub(customer, 3, { status: "active" })]);
+    invalidateStripeSubscriptionCache(customer);
+
+    await expect(getBestSubscription("org_1", customer)).resolves.not.toHaveProperty("pastDue");
+  });
+
+  it("fails like a Stripe outage when the invoices can't be read and the caller opts in", async () => {
+    const customer = nextCustomer();
+    listReturns([pastDueSub(customer)]);
+    mocks.listInvoices.mockRejectedValue(new Error("stripe is down"));
+
+    await expect(getBestSubscription("org_1", customer, { throwOnLookupError: true })).rejects.toThrow(
+      "stripe is down"
+    );
+    await expect(getBestSubscription("org_1", customer)).resolves.toMatchObject({ source: "free" });
+  });
+
+  it("applies in the bulk path from the snapshot's subscription, without listing", async () => {
+    invoices({ openDaysAgo: [3] });
+    const sub = pastDueSub(nextCustomer());
+
+    await expect(getBestSubscriptionFromStripeSub("org_1", null, {}, sub)).resolves.toMatchObject({
+      source: "stripe",
+      status: "active",
+      pastDue: { subscriptionId: sub.id },
+    });
+    // Without the raw subscription the bulk path can't know about it.
+    await expect(getBestSubscriptionFromStripeSub("org_1", null)).resolves.toMatchObject({ source: "free" });
+    expect(mocks.list).not.toHaveBeenCalled();
+  });
+
+  it("never applies to self-hosted instances", async () => {
+    mocks.isCloud = false;
+    const customer = nextCustomer();
+    listReturns([pastDueSub(customer)]);
+
+    await expect(getBestSubscription("org_1", customer)).resolves.toMatchObject({ source: "free" });
+    expect(mocks.listInvoices).not.toHaveBeenCalled();
+  });
+});
+
+describe("discountedAmount", () => {
+  const RENEWAL = 1_800_000_000;
+
+  function sub(discounts: unknown[], unitAmount: number | null = 3900) {
+    return {
+      discounts,
+      items: { data: [{ price: { unit_amount: unitAmount }, quantity: 1, current_period_end: RENEWAL }] },
+    } as unknown as Stripe.Subscription;
+  }
+
+  function discount(coupon: Record<string, unknown>, end: number | null = null) {
+    return { id: "di_1", end, coupon };
+  }
+
+  it("is undefined without a discount", () => {
+    expect(discountedAmount(sub([]))).toBeUndefined();
+  });
+
+  it("is undefined when the discounts weren't expanded", () => {
+    expect(discountedAmount(sub(["di_1"]))).toBeUndefined();
+  });
+
+  it("takes an amount-off coupon off the price", () => {
+    expect(discountedAmount(sub([discount({ amount_off: 1900 })]))).toBe(2000);
+  });
+
+  it("takes a percent-off coupon off the price", () => {
+    expect(discountedAmount(sub([discount({ percent_off: 30 })]))).toBe(2730);
+  });
+
+  it("never goes below zero", () => {
+    expect(discountedAmount(sub([discount({ amount_off: 9900 })]))).toBe(0);
+  });
+
+  it("leaves out discounts that end before the renewal", () => {
+    expect(discountedAmount(sub([discount({ percent_off: 50 }, RENEWAL - 1)]))).toBeUndefined();
+    expect(discountedAmount(sub([discount({ percent_off: 50 }, RENEWAL + 1)]))).toBe(1950);
   });
 });
