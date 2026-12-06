@@ -10,6 +10,11 @@ autoInstallPeers: false
 overrides:
   "@types/react": 19.2.7
   kysely: 0.28.17
+  # Keep the self-hosted runtime off known vulnerable transitive versions.
+  cross-spawn@7: 7.1.1
+  ip-address: 10.7.1
+  nanoid@3: 3.3.18
+  tinypool@<2.1.2: 2.1.2
   # framer-motion depends on motion-dom/motion-utils with caret ranges, so the
   # lockfile can pair it with a newer motion-dom whose render loop it doesn't
   # understand (12.11 + 12.23 animated values without repainting). Keep the trio
