@@ -144,7 +144,7 @@ function LoginPage() {
               </div>
             </form>
 
-            {(!configs?.disableSignup || !isLoadingConfigs) && (
+            {(!isLoadingConfigs && configs?.disableSignup === false) && (
               <div className="text-center text-sm">
                 {t("Don't have an account?")}{" "}
                 <Link
