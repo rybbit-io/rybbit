@@ -54,7 +54,7 @@ services:
       - "127.0.0.1:8123:8123"
 
   postgres:
-    image: postgres:17.4
+    image: postgres:17.12-bookworm
     container_name: postgres
     environment:
       - POSTGRES_USER=${POSTGRES_USER:-frog}
@@ -74,7 +74,7 @@ services:
       - "127.0.0.1:5432:5432"
 
   redis:
-    image: redis:8.6.4-alpine
+    image: redis:8.6.9-alpine
     container_name: redis
     ports:
       # Localhost-only: reach from outside via SSH tunnel
