@@ -1,3 +1,4 @@
+import { normalizeExcludedIPv4 } from "@rybbit/shared";
 import { Address4, Address6 } from "ip-address";
 import { logger } from "./logger/logger.js";
 
@@ -21,7 +22,7 @@ export function validateIPPattern(pattern: string): { valid: boolean; error?: st
     // Single IP
     if (!trimmedPattern.includes("/") && !trimmedPattern.includes("-")) {
       try {
-        new Address4(trimmedPattern);
+        new Address4(normalizeExcludedIPv4(trimmedPattern));
         return { valid: true };
       } catch {
         try {
@@ -36,7 +37,7 @@ export function validateIPPattern(pattern: string): { valid: boolean; error?: st
     // CIDR notation
     if (trimmedPattern.includes("/")) {
       try {
-        new Address4(trimmedPattern);
+        new Address4(normalizeExcludedIPv4(trimmedPattern));
         return { valid: true };
       } catch {
         try {
@@ -56,8 +57,8 @@ export function validateIPPattern(pattern: string): { valid: boolean; error?: st
       }
 
       try {
-        new Address4(startIP);
-        new Address4(endIP);
+        new Address4(normalizeExcludedIPv4(startIP));
+        new Address4(normalizeExcludedIPv4(endIP));
         return { valid: true };
       } catch {
         // Check if these are IPv6 addresses to provide a better error message
@@ -92,7 +93,7 @@ export function matchesCIDR(ipAddress: string, cidr: string): boolean {
     let ipv6: Address6 | undefined;
 
     try {
-      ipv4 = new Address4(ipAddress);
+      ipv4 = new Address4(normalizeExcludedIPv4(ipAddress));
       isIPv4 = true;
     } catch {
       try {
@@ -105,7 +106,7 @@ export function matchesCIDR(ipAddress: string, cidr: string): boolean {
 
     if (isIPv4 && ipv4) {
       try {
-        const cidrv4 = new Address4(cidr);
+        const cidrv4 = new Address4(normalizeExcludedIPv4(cidr));
         return ipv4.isInSubnet(cidrv4);
       } catch {
         // CIDR is not IPv4 (likely IPv6), so it can't match an IPv4 address
@@ -144,9 +145,9 @@ export function matchesRange(ipAddress: string, range: string): boolean {
 
     // Try IPv4 first
     try {
-      const ip = new Address4(ipAddress);
-      const start = new Address4(startIP);
-      const end = new Address4(endIP);
+      const ip = new Address4(normalizeExcludedIPv4(ipAddress));
+      const start = new Address4(normalizeExcludedIPv4(startIP));
+      const end = new Address4(normalizeExcludedIPv4(endIP));
 
       // Convert to 32-bit integers for comparison
       const ipInt = ip.toArray().reduce((acc, octet) => (acc << 8) + octet, 0) >>> 0; // Use unsigned right shift

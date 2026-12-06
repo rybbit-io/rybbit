@@ -3,6 +3,7 @@
  * This matches the server-side validation logic in server/src/lib/ipUtils.ts
  */
 
+import { normalizeExcludedIPv4 } from "@rybbit/shared";
 import { Address4, Address6 } from "ip-address";
 
 export interface IPValidationResult {
@@ -53,7 +54,7 @@ export function validateIPPattern(pattern: string): IPValidationResult {
 function validateSingleIP(ip: string): IPValidationResult {
   // Try IPv4 first
   try {
-    new Address4(ip);
+    new Address4(normalizeExcludedIPv4(ip));
     return { valid: true };
   } catch {
     // Try IPv6
@@ -73,7 +74,7 @@ function validateCIDR(cidr: string): IPValidationResult {
   try {
     // Try IPv4 CIDR first
     try {
-      new Address4(cidr);
+      new Address4(normalizeExcludedIPv4(cidr));
       return { valid: true };
     } catch {
       // Try IPv6 CIDR
@@ -111,8 +112,8 @@ function validateRange(range: string): IPValidationResult {
 
   // Try IPv4 range
   try {
-    new Address4(startIP);
-    new Address4(endIP);
+    new Address4(normalizeExcludedIPv4(startIP));
+    new Address4(normalizeExcludedIPv4(endIP));
     return { valid: true };
   } catch {
     // Check if these are IPv6 addresses to provide a better error message
