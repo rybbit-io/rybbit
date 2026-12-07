@@ -20,6 +20,7 @@ function createRedisClient(label: string): Redis {
     port: parseInt(process.env.REDIS_PORT || "6379", 10),
     ...(process.env.REDIS_USERNAME ? { username: process.env.REDIS_USERNAME } : {}),
     ...(process.env.REDIS_PASSWORD ? { password: process.env.REDIS_PASSWORD } : {}),
+    ...(process.env.REDIS_TLS === "true" ? { tls: {} } : {}),
     commandTimeout: REDIS_COMMAND_TIMEOUT_MS,
     maxRetriesPerRequest: 3,
     retryStrategy: (times: number) => Math.min(times * 200, 5000),

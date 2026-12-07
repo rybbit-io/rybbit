@@ -136,6 +136,7 @@ Then run your usual start command (for example `docker compose --profile with-we
 | `DISABLE_STICKY_IDENTITY` | unset | Set to `true` to stop keeping a visitor's ID stable when their IP address rotates during a visit. |
 | `DISABLE_REDIS_ANOMALY` | unset | Set to `true` to keep bot-detection rate counters in each process instead of Redis. |
 | `REDIS_USERNAME` | unset | Redis ACL user the backend logs in as, with `REDIS_PASSWORD` as its password. Without it the backend logs in as the `default` user. Use it when Rybbit shares a Redis with other apps. |
+| `REDIS_TLS` | unset | Set to `true` to connect to Redis over TLS, which many managed Redis services require. The certificate is verified; for a private CA, point `NODE_EXTRA_CA_CERTS` at its certificate inside the container. |
 
 `update.sh` leaves `docker-compose.override.yml` in place, while it stashes edits made directly to `docker-compose.yml`.
 
