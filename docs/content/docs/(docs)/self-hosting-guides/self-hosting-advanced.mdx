@@ -135,6 +135,7 @@ Then run your usual start command (for example `docker compose --profile with-we
 | `LOG_LEVEL` | `info` | Backend log level, such as `debug`, `info`, `warn`, or `error`. |
 | `DISABLE_STICKY_IDENTITY` | unset | Set to `true` to stop keeping a visitor's ID stable when their IP address rotates during a visit. |
 | `DISABLE_REDIS_ANOMALY` | unset | Set to `true` to keep bot-detection rate counters in each process instead of Redis. |
+| `REDIS_USERNAME` | unset | Redis ACL user the backend logs in as, with `REDIS_PASSWORD` as its password. Without it the backend logs in as the `default` user. Use it when Rybbit shares a Redis with other apps. |
 
 `update.sh` leaves `docker-compose.override.yml` in place, while it stashes edits made directly to `docker-compose.yml`.
 
