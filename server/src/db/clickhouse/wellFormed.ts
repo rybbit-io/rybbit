@@ -12,11 +12,11 @@ function toWellFormedValue(value: unknown): unknown {
   if (typeof value === "string") return toWellFormedString(value);
   if (Array.isArray(value)) return value.map(toWellFormedValue);
   if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-    const result: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) {
-      result[toWellFormedString(key)] = toWellFormedValue(entry);
-    }
-    return result;
+    // fromEntries defines own properties, so a "__proto__" key is kept rather
+    // than hitting the inherited setter.
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entry]) => [toWellFormedString(key), toWellFormedValue(entry)])
+    );
   }
   return value;
 }

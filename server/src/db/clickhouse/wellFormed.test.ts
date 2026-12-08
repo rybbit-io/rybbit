@@ -25,6 +25,16 @@ describe("toWellFormedRows", () => {
     });
   });
 
+  it("keeps a property named __proto__ as an own key", () => {
+    const props = JSON.parse('{"__proto__":{"label":1},"ok":2}');
+
+    const [row] = toWellFormedRows([{ props }]) as [{ props: object }];
+
+    expect(Object.keys(row.props)).toEqual(["__proto__", "ok"]);
+    expect(JSON.parse(JSON.stringify(row.props))).toEqual(props);
+    expect(Object.getPrototypeOf(row.props)).toBe(Object.prototype);
+  });
+
   it("produces JSON without lone surrogate escapes", () => {
     const json = JSON.stringify(toWellFormedRows([{ page_title: "Sale \uD83D" }]));
 
