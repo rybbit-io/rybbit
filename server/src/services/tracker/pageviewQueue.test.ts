@@ -161,6 +161,22 @@ describe("pageviewQueue", () => {
     });
   });
 
+  it("replaces lone surrogates so ClickHouse accepts the row", async () => {
+    await pageviewQueue.add(
+      makePayload({
+        page_title: "Sale \uD83D",
+        pathname: "/\uDE00",
+        properties: JSON.stringify({ "k\uD83D": "v\uD83D" }),
+      })
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+
+    const [row] = mocks.insert.mock.calls[0][0].values;
+    expect(row.page_title).toBe("Sale �");
+    expect(row.pathname).toBe("/�");
+    expect(row.props).toEqual({ "k�": "v�" });
+  });
+
   it("keeps the repeated daylight-saving hour distinct", async () => {
     Settings.defaultZone = "Europe/Berlin";
     await pageviewQueue.add(makePayload({ timestamp: "2026-10-25T02:30:00.999+02:00" }));

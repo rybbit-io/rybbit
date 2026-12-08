@@ -1126,10 +1126,8 @@
         this.errorDedupeLastCleanup = now;
       }
       const errorProperties = {
-        message: error.message?.substring(0, 500) || "Unknown error",
-        // Truncate to 500 chars
-        stack: errorStack.substring(0, 2e3) || ""
-        // Truncate to 2000 chars
+        message: truncateText(error.message ?? "", 500) || "Unknown error",
+        stack: truncateText(errorStack, 2e3)
       };
       if (filename) {
         errorProperties.fileName = filename;
@@ -1625,15 +1623,15 @@
       return null;
     }
     getElementText(element) {
-      const text = element.textContent?.trim().substring(0, 100);
+      const text = truncateText(element.textContent?.trim() ?? "", 100);
       if (text) return text;
-      const ariaLabel = element.getAttribute("aria-label")?.trim().substring(0, 100);
+      const ariaLabel = truncateText(element.getAttribute("aria-label")?.trim() ?? "", 100);
       if (ariaLabel) return ariaLabel;
       if (element.tagName === "INPUT") {
-        const value = element.value?.trim().substring(0, 100);
+        const value = truncateText(element.value?.trim() ?? "", 100);
         if (value) return value;
       }
-      const title = element.getAttribute("title")?.trim().substring(0, 100);
+      const title = truncateText(element.getAttribute("title")?.trim() ?? "", 100);
       if (title) return title;
       return void 0;
     }
@@ -1660,7 +1658,7 @@
       const sourceElement = anchorNode instanceof HTMLElement ? anchorNode : anchorNode?.parentElement;
       if (!sourceElement) return;
       const properties = {
-        text: text.substring(0, 500),
+        text: truncateText(text, 500),
         ...textLength > 500 && { textLength },
         sourceElement: sourceElement.tagName.toLowerCase()
       };
