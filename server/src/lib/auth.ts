@@ -30,6 +30,7 @@ import {
 import { getTrustedCorsOrigins } from "./cors.js";
 import { hasRenewingStripeSubscription } from "./subscriptionUtils.js";
 import { createServiceLogger } from "./logger/logger.js";
+import { createOidcPlugins, OIDC_CONFIG } from "./oidc.js";
 
 dotenv.config();
 
@@ -71,6 +72,7 @@ const apiKeyRateLimit = { enabled: false };
 const pluginList = [
   admin(),
   ...createOAuthPlugins(getAuthBaseUrl()),
+  ...createOidcPlugins(OIDC_CONFIG, { disableSignUp: DISABLE_SIGNUP }),
   apiKey([
     {
       // User-owned keys. Pre-existing rows (NULL configId) resolve here.

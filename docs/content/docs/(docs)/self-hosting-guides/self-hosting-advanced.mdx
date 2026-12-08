@@ -111,6 +111,7 @@ HOST_CLIENT_PORT="127.0.0.1:3002:3002"
 | `CLICKHOUSE_QUERY_PASSWORD` | `CLICKHOUSE_PASSWORD` | Password for the read-only `rybbit_query` ClickHouse user the backend creates for custom SQL queries, such as the MCP `run_query` tool. |
 | `DISABLE_TELEMETRY` | unset | Set to `true` to turn off [anonymous usage telemetry](/docs/managing-your-installation#anonymous-usage-telemetry). |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | unset | An [OpenRouter](https://openrouter.ai) key and model for generating custom SQL queries from plain-language questions. |
+| `OIDC_*` | unset | Sign in with an OpenID Connect provider. See [Single sign-on with OpenID Connect](#single-sign-on-with-openid-connect). |
 | `LITE_DASHBOARD` | unset | For very high-traffic installs. Set to `true` and the backend keeps hourly rollup tables and serves the site list from them. The rollups only see new events: on an install that already has data, run `docker compose run --rm --no-deps backend node dist/scripts/backfillLiteDashboardMVs.js --cutoff "<YYYY-MM-DD HH:MM:SS>"` once, with the cutoff at the moment you enabled it. |
 
 `LITE_DASHBOARD` is also compiled into the client when its image is built. The prebuilt images are built without it, so with prebuilt images it only changes the backend. To use it fully, build the images yourself with `docker compose build` after setting it in `.env`.
@@ -137,6 +138,55 @@ Then run your usual start command (for example `docker compose --profile with-we
 | `DISABLE_REDIS_ANOMALY` | unset | Set to `true` to keep bot-detection rate counters in each process instead of Redis. |
 
 `update.sh` leaves `docker-compose.override.yml` in place, while it stashes edits made directly to `docker-compose.yml`.
+
+## Single sign-on with OpenID Connect
+
+Rybbit can add a sign-in button for one OpenID Connect provider, such as Authentik, Keycloak, Authelia, Zitadel or Pocket ID. Password sign-in keeps working alongside it.
+
+1. In your identity provider, create a confidential OAuth2/OpenID Connect client with this redirect URI:
+
+   ```
+   https://your.domain.com/api/auth/callback/oidc
+   ```
+
+   Use your own `BASE_URL` in place of `https://your.domain.com`.
+
+2. Add the client's details to `.env`:
+
+   ```bash
+   OIDC_PROVIDER_NAME=Authentik
+   OIDC_CLIENT_ID=your_client_id
+   OIDC_CLIENT_SECRET=your_client_secret
+   OIDC_DISCOVERY_URL=https://auth.example.com/application/o/rybbit/.well-known/openid-configuration
+   ```
+
+3. Restart the backend, for example with `docker compose --profile with-webserver up -d`.
+
+   If you run your own Compose file, such as one from the [manual setup guide](/docs/self-hosting-guides/self-hosting-manual), add the `OIDC_*` variables to the backend's `environment` list first.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `OIDC_CLIENT_ID` | unset | Client ID from your identity provider. |
+| `OIDC_CLIENT_SECRET` | unset | Client secret from your identity provider. |
+| `OIDC_DISCOVERY_URL` | unset | The provider's issuer URL, or its discovery document (the issuer URL followed by `/.well-known/openid-configuration`). Use `https`, here and for the endpoints the document lists: it tells Rybbit where the provider's signing keys are. The backend refuses to start with an `http` URL on another machine unless `OIDC_ALLOW_INSECURE_DISCOVERY=true`, and logs a warning when the document lists `http` endpoints. |
+| `OIDC_PROVIDER_NAME` | `SSO` | Name on the button, as in "Continue with SSO". |
+| `OIDC_SCOPES` | unset | Extra scopes to request, separated by spaces or commas. `openid email profile` are always requested. |
+| `OIDC_ALLOW_INSECURE_DISCOVERY` | unset | Set to `true` to accept an `http` discovery URL on another machine, for example a provider reached over a private Docker network. Anyone who can tamper with that traffic can sign in as any user. |
+| `OIDC_TOKEN_AUTH_METHOD` | `client_secret_basic` | How Rybbit sends the client secret to the provider's token endpoint. Set `client_secret_post` if the provider only accepts it in the request body, as Auth0 applications do by default. |
+
+The first three are required together: the backend refuses to start if any of them or `OIDC_PROVIDER_NAME` is set without all three.
+
+The provider must return the user's email address and report it as verified (the `email_verified` claim). The first time someone signs in this way, Rybbit creates an account for them, unless `DISABLE_SIGNUP=true`. Addresses the provider hasn't verified are refused.
+
+If you already have a Rybbit account with a password, sign in with the password, open **Account settings** and click **Connect** next to your provider. After that, either way of signing in works. The provider account needs the same email address. Until then, signing in through the provider with that email is refused, unless Rybbit has already verified the address (for example through an emailed code), so nobody can take over an account by registering its unverified email address with the provider.
+
+Password signups don't confirm email addresses, so while signups are open someone could register a colleague's address with a password before the colleague first signs in through the provider, and the colleague would then be refused. Once everyone who needs an account has one, set `DISABLE_SIGNUP=true`.
+
+Connections are tied to the provider's issuer. If you point `OIDC_DISCOVERY_URL` at a different provider, its users are matched to Rybbit accounts by verified email address, as above, or connect it from **Account settings**. Only switch to a provider you trust to verify those addresses.
+
+Accounts created through the provider have no password. Keep at least one admin account that signs in with a password, so you can still get in if the provider is unreachable.
+
+Signing out of Rybbit doesn't sign you out of your identity provider.
 
 ## ClickHouse Timezone
 
