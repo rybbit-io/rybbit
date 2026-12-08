@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
 import { DateTime } from "luxon";
 import { useExtracted } from "next-intl";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import type { IncomingSiteTransfer } from "@/api/admin/endpoints/siteTransfers";
@@ -20,6 +20,7 @@ import { Signup } from "@/app/invitation/components/signup";
 import { Favicon } from "@/components/Favicon";
 import { ThreeDotLoader } from "@/components/Loaders";
 import { RybbitLogo } from "@/components/RybbitLogo";
+import { oidcErrorIsForLogin } from "@/components/auth/SocialButtons";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -66,7 +67,9 @@ function PageCard({ title, children }: { title: string; children: React.ReactNod
 
 function SignInToAccept({ transferId }: { transferId: string }) {
   const t = useExtracted();
-  const [activeTab, setActiveTab] = useState<"login" | "signup">("signup");
+  // A refused provider sign-in comes back here, to the tab its explanation is for.
+  const startOnLogin = oidcErrorIsForLogin(useSearchParams());
+  const [activeTab, setActiveTab] = useState<"login" | "signup">(startOnLogin ? "login" : "signup");
   // Brings OAuth sign-ins back here.
   const callbackURL = `/transfer/${encodeURIComponent(transferId)}`;
 
