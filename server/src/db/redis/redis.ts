@@ -1,4 +1,5 @@
 import { Redis } from "ioredis";
+import { isIP } from "node:net";
 import { createServiceLogger } from "../../lib/logger/logger.js";
 import { API_RATE_LIMIT_LUA } from "./apiRateLimitLua.js";
 import { IMPORT_LOCK_RELEASE_LUA, IMPORT_QUOTA_RESERVE_LUA } from "./importQuotaLua.js";
@@ -15,12 +16,14 @@ const REDIS_COMMAND_TIMEOUT_MS = 1000;
 // concern its own connection so, for example, session resolution never waits on
 // the heavier multi-key anomaly Lua script that runs on the same event.
 function createRedisClient(label: string): Redis {
+  const host = process.env.REDIS_HOST || "localhost";
   const client = new Redis({
-    host: process.env.REDIS_HOST || "localhost",
+    host,
     port: parseInt(process.env.REDIS_PORT || "6379", 10),
     ...(process.env.REDIS_USERNAME ? { username: process.env.REDIS_USERNAME } : {}),
     ...(process.env.REDIS_PASSWORD ? { password: process.env.REDIS_PASSWORD } : {}),
-    ...(process.env.REDIS_TLS === "true" ? { tls: {} } : {}),
+    // Node sends no SNI unless servername is set, and SNI must not be an IP.
+    ...(process.env.REDIS_TLS === "true" ? { tls: isIP(host) ? {} : { servername: host } } : {}),
     commandTimeout: REDIS_COMMAND_TIMEOUT_MS,
     maxRetriesPerRequest: 3,
     retryStrategy: (times: number) => Math.min(times * 200, 5000),
