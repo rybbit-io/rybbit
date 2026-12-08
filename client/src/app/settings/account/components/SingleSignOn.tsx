@@ -33,12 +33,14 @@ export function SingleSignOn() {
   if (!providerName) return null;
 
   // Connections are keyed by issuer and subject. One made with a previous
-  // provider no longer signs in, so offer Connect again. Until discovery has
-  // found the issuer, any connection counts.
+  // provider no longer signs in, so offer Connect again. The server reports the
+  // issuer once discovery has found it; until then (just after it starts, or
+  // while the provider is down) a connection can't be checked against it.
+  // Connect stays available: using the provider makes the server retry discovery.
   const issuer = configs?.oidcIssuer;
-  const isConnected = accounts.data?.some(
-    account => account.providerId === OIDC_PROVIDER_ID && (!issuer || account.accountId.startsWith(`${issuer}#`))
-  );
+  const oidcAccounts = accounts.data?.filter(account => account.providerId === OIDC_PROVIDER_ID) ?? [];
+  const isConnected = !!issuer && oidcAccounts.some(account => account.accountId.startsWith(`${issuer}#`));
+  const isUnchecked = !issuer && oidcAccounts.length > 0;
 
   const handleConnect = async () => {
     setIsConnecting(true);
@@ -82,10 +84,15 @@ export function SingleSignOn() {
 
   // Wait for the account list, so an error from an earlier attempt doesn't show
   // once the provider is connected.
+  const uncheckedError = t("Couldn't check whether {provider} is connected.", { provider: providerName });
   const shownError = accounts.isError
-    ? t("Couldn't check whether {provider} is connected.", { provider: providerName })
+    ? uncheckedError
     : (connectError ??
-      (linkError && accounts.isSuccess && !isConnected && !isConnecting ? describeLinkError(linkError) : undefined));
+      (linkError && accounts.isSuccess && !isConnected && !isConnecting
+        ? describeLinkError(linkError)
+        : isUnchecked && !isConnecting
+          ? uncheckedError
+          : undefined));
 
   return (
     <LedgerRow label={providerName} description={t("Sign in through your identity provider.")}>

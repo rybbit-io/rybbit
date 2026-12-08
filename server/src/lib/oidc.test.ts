@@ -347,7 +347,9 @@ describe("OpenID Connect sign-in", () => {
     );
 
   const session = async (cookie: string) =>
-    (await (await request("/get-session", { cookie })).json()) as { user: { id: string; email: string } } | null;
+    (await (await request("/get-session", { cookie })).json()) as {
+      user: { id: string; email: string; image?: string | null };
+    } | null;
 
   beforeAll(async () => {
     issuer = await provider.start();
@@ -444,6 +446,32 @@ describe("OpenID Connect sign-in", () => {
     );
     expect(await session(cookie)).toBeNull();
     expect((await database.query(`SELECT id FROM "user" WHERE email = 'frank@example.com'`)).rows).toEqual([]);
+  });
+
+  it("reads verification and the picture only from the standard claims", async () => {
+    const { callback, cookie } = await signIn({
+      sub: "olga-sub",
+      email: "olga@example.com",
+      email_verified: false,
+      emailVerified: true,
+    });
+    expect(new URL(callback.headers.get("location") ?? "", origin).searchParams.get("error")).toBe(
+      "email_not_verified"
+    );
+    expect(await session(cookie)).toBeNull();
+    // Some providers send the claim as a string. The picture comes from the
+    // standard claim too.
+    const { cookie: stringClaim } = await signIn({
+      sub: "pat-sub",
+      email: "pat@example.com",
+      email_verified: "true",
+      picture: "https://auth.example.com/pat.png",
+      image: "https://elsewhere.example.com/x.png",
+    });
+    expect((await session(stringClaim))?.user).toMatchObject({
+      email: "pat@example.com",
+      image: "https://auth.example.com/pat.png",
+    });
   });
 
   it("rejects an ID token that isn't bound to the sign-in request", async () => {

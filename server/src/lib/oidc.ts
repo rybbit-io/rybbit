@@ -168,16 +168,21 @@ export function createOidcPlugins(
                 ? `${claims.iss}#${claims.sub}`
                 : "";
             },
-            // Some providers send no name (a Keycloak user without one, for
-            // example). Fall back as Rybbit's own signups do, to the email's
-            // local part, so the account never ends up nameless.
             mapProfileToUser: profile => {
+              // Some providers send no name (a Keycloak user without one, for
+              // example). Fall back as Rybbit's own signups do, to the email's
+              // local part, so the account never ends up nameless.
               const name = [
                 profile.name,
                 profile.preferred_username,
                 typeof profile.email === "string" ? profile.email.split("@")[0] : undefined,
               ].find((value): value is string => typeof value === "string" && value.trim() !== "");
-              return name ? { name } : {};
+              // better-auth copies every ID token claim over the fields it
+              // derives, so a custom emailVerified or image claim would win.
+              // Only the standard email_verified and picture claims count here.
+              const emailVerified = profile.email_verified === true || profile.email_verified === "true";
+              const image = typeof profile.picture === "string" ? profile.picture : undefined;
+              return name ? { name, emailVerified, image } : { emailVerified, image };
             },
             // Identity comes from the ID token, so only register the provider
             // once discovery has given an issuer and keys to verify it with.
