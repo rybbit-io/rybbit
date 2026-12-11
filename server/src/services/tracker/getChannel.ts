@@ -54,6 +54,14 @@ function getMobileAppCategory(appId: string): { type: string; isPaid: boolean } 
   return null;
 }
 
+const paidMobileAppChannels: Record<string, string> = {
+  "Organic Social": "Paid Social",
+  "Organic Video": "Paid Video",
+  AI: "Paid AI",
+  "Organic Search": "Paid Search",
+  "Organic Shopping": "Paid Shopping",
+};
+
 function getDomainFromReferrer(referrer: string): string {
   if (!referrer) return "$direct";
 
@@ -160,11 +168,17 @@ export function getChannel(referrer: string, querystring: string, hostname?: str
   const gclid = utmParams["gclid"] || "";
   const gadSource = utmParams["gad_source"] || "";
 
+  const isPaid = isPaidTraffic(utmMedium, utmSource) || gclid !== "" || gadSource !== "";
+
   // Check for mobile app sources using reverse DNS format (bundle IDs/package names)
   if (utmSource && isMobileAppId(utmSource)) {
     const appCategory = getMobileAppCategory(utmSource);
     if (appCategory) {
-      return appCategory.isPaid ? "Paid " + appCategory.type.split(" ")[1] : appCategory.type;
+      if (!isPaid) return appCategory.type;
+      // Paid app categories without a paid channel of their own (Email, News,
+      // Productivity) fall through to the paid medium checks below.
+      const paidChannel = paidMobileAppChannels[appCategory.type];
+      if (paidChannel) return paidChannel;
     }
   }
 
@@ -178,7 +192,6 @@ export function getChannel(referrer: string, querystring: string, hostname?: str
   // Use utility functions for better categorization
   const sourceType = getSourceType(utmSource || referringDomain);
   const mediumType = getMediumType(utmMedium);
-  const isPaid = isPaidTraffic(utmMedium, utmSource) || gclid !== "" || gadSource !== "";
 
   // Apply channel detection logic (in order of precedence)
 

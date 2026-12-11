@@ -142,6 +142,26 @@ describe("getChannel - country sites and URL-valued sources", () => {
   });
 });
 
+describe("getChannel - mobile app sources", () => {
+  it("keeps unpaid app traffic in its organic channel", () => {
+    expect(getChannel("", "utm_source=com.facebook.katana")).toBe("Organic Social");
+    expect(getChannel("", "utm_source=com.google.android.youtube")).toBe("Organic Video");
+  });
+
+  it("classifies paid app traffic as paid", () => {
+    expect(getChannel("", "utm_source=com.facebook.katana&utm_medium=cpc")).toBe("Paid Social");
+    expect(getChannel("", "utm_source=com.zhiliaoapp.musically&utm_medium=paid")).toBe("Paid Social");
+    expect(getChannel("", "utm_source=com.instagram.android&gclid=abc")).toBe("Paid Social");
+    expect(getChannel("", "utm_source=com.google.android.youtube&utm_medium=cpc")).toBe("Paid Video");
+    expect(getChannel("", "utm_source=com.openai.chatgpt&utm_medium=cpc")).toBe("Paid AI");
+    expect(getChannel("", "utm_source=com.amazon.shopping&utm_medium=cpc")).toBe("Paid Shopping");
+  });
+
+  it("falls back to the paid medium for app categories without a paid channel", () => {
+    expect(getChannel("", "utm_source=com.nytimes.android&utm_medium=display")).toBe("Display");
+  });
+});
+
 describe("getChannel - self-referrals", () => {
   it("classifies navigation between the site's own hosts as Internal", () => {
     expect(getChannel("https://www.example.org/a", "", "example.org")).toBe("Internal");
