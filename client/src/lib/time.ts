@@ -410,16 +410,17 @@ export const canGoForward = (time: Time, zone: string, now: DateTime = DateTime.
     return !(DateTime.fromISO(time.endDate, { zone }).startOf("day") >= currentDay);
   }
 
+  // Like the day case: only step forward once the next period has started.
   if (time.mode === "week") {
-    return !(DateTime.fromISO(time.week, { zone }).startOf("week") >= currentDay);
+    return DateTime.fromISO(time.week, { zone }).startOf("week").plus({ weeks: 1 }) <= currentDay;
   }
 
   if (time.mode === "month") {
-    return !(DateTime.fromISO(time.month, { zone }).startOf("month") >= currentDay);
+    return DateTime.fromISO(time.month, { zone }).startOf("month").plus({ months: 1 }) <= currentDay;
   }
 
   if (time.mode === "year") {
-    return !(DateTime.fromISO(time.year, { zone }).startOf("year") >= currentDay);
+    return DateTime.fromISO(time.year, { zone }).startOf("year").plus({ years: 1 }) <= currentDay;
   }
 
   // A past-minutes window that already ends at now has nowhere newer to go.
