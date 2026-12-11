@@ -270,6 +270,21 @@ describe("canGoForward", () => {
     expect(canGoForward({ mode: "year", year: "2025-01-01" }, ZONE, now)).toBe(false);
   });
 
+  it("week/month/year: false for the period that contains today", () => {
+    expect(canGoForward({ mode: "week", week: "2024-03-11" }, ZONE, now)).toBe(false);
+    expect(canGoForward({ mode: "month", month: "2024-03-01" }, ZONE, now)).toBe(false);
+    expect(canGoForward({ mode: "year", year: "2024-01-01" }, ZONE, now)).toBe(false);
+  });
+
+  it("week/month/year: true once the next period has started in the zone", () => {
+    // Monday 1 April 00:30 in Tokyo is still Sunday 31 March in UTC.
+    const monday = dt("2024-04-01T00:30:00", "Asia/Tokyo");
+    expect(canGoForward({ mode: "week", week: "2024-03-25" }, "Asia/Tokyo", monday)).toBe(true);
+    expect(canGoForward({ mode: "month", month: "2024-03-01" }, "Asia/Tokyo", monday)).toBe(true);
+    expect(canGoForward({ mode: "week", week: "2024-03-25" }, "UTC", monday)).toBe(false);
+    expect(canGoForward({ mode: "month", month: "2024-03-01" }, "UTC", monday)).toBe(false);
+  });
+
   it("all-time: never", () => {
     expect(canGoForward({ mode: "all-time" }, ZONE, now)).toBe(false);
   });
