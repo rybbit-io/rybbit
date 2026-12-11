@@ -906,7 +906,8 @@ const eventMediums = [
   "virtual-event",
 ];
 
-// Mobile App IDs (reverse DNS format)
+// Mobile App IDs (reverse DNS format). Keep these lowercase: utm_source is
+// lowercased before it is matched against them.
 export const socialAppIds = [
   // Facebook family
   "com.facebook",
@@ -937,7 +938,7 @@ export const socialAppIds = [
   // LinkedIn
   "com.linkedin",
   "com.linkedin.android",
-  "com.linkedin.LinkedIn",
+  "com.linkedin.linkedin",
 
   // Pinterest
   "com.pinterest",
@@ -954,7 +955,7 @@ export const socialAppIds = [
   // Telegram
   "org.telegram",
   "org.telegram.messenger",
-  "ph.telegra.Telegraph",
+  "ph.telegra.telegraph",
 
   // WhatsApp
   "com.whatsapp",
@@ -1039,16 +1040,15 @@ export const emailAppIds = [
   // Gmail
   "com.google.android.gm",
   "com.google.android.gm.lite",
-  "com.google.Gmail",
+  "com.google.gmail",
 
   // Outlook
   "com.microsoft.office.outlook",
   "com.microsoft.outlooklite",
-  "com.microsoft.Office.Outlook",
 
   // Yahoo Mail
   "com.yahoo.mobile.client.android.mail",
-  "com.yahoo.Aerogram",
+  "com.yahoo.aerogram",
 
   // Apple Mail
   "com.apple.mobilemail",
@@ -1059,11 +1059,11 @@ export const emailAppIds = [
 
   // Other mail apps
   "com.superhuman.mail",
-  "com.superhuman.Superhuman",
+  "com.superhuman.superhuman",
   "com.samsung.android.email.provider",
   "me.bluemail.mail",
   "com.easilydo.mail",
-  "org.kman.AquaMail",
+  "org.kman.aquamail",
   "com.aol.mobile.aolapp",
   "ru.mail.mailapp",
   "ru.mail.mail",
@@ -1074,7 +1074,7 @@ export const emailAppIds = [
 
 export const shoppingAppIds = [
   // Amazon
-  "com.amazon.mShop",
+  "com.amazon.mshop",
   "com.amazon.shopping",
 
   // eBay
