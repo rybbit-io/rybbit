@@ -159,6 +159,10 @@ describe("getChannel - mobile app sources", () => {
 
   it("falls back to the paid medium for app categories without a paid channel", () => {
     expect(getChannel("", "utm_source=com.nytimes.android&utm_medium=display")).toBe("Display");
+    // These IDs contain "google.", which must not turn them into a search source.
+    expect(getChannel("", "utm_source=com.google.android.apps.magazines&utm_medium=display")).toBe("Display");
+    expect(getChannel("", "utm_source=com.google.android.apps.docs&utm_medium=display")).toBe("Display");
+    expect(getChannel("", "utm_source=com.google.android.apps.magazines&gclid=abc")).toBe("Paid Unknown");
   });
 });
 

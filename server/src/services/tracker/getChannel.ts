@@ -171,15 +171,13 @@ export function getChannel(referrer: string, querystring: string, hostname?: str
   const isPaid = isPaidTraffic(utmMedium, utmSource) || gclid !== "" || gadSource !== "";
 
   // Check for mobile app sources using reverse DNS format (bundle IDs/package names)
-  if (utmSource && isMobileAppId(utmSource)) {
-    const appCategory = getMobileAppCategory(utmSource);
-    if (appCategory) {
-      if (!isPaid) return appCategory.type;
-      // Paid app categories without a paid channel of their own (Email, News,
-      // Productivity) fall through to the paid medium checks below.
-      const paidChannel = paidMobileAppChannels[appCategory.type];
-      if (paidChannel) return paidChannel;
-    }
+  const appCategory = utmSource && isMobileAppId(utmSource) ? getMobileAppCategory(utmSource) : null;
+  if (appCategory) {
+    if (!isPaid) return appCategory.type;
+    // Paid app categories without a paid channel of their own (Email, News,
+    // Productivity) fall through to the paid medium checks below.
+    const paidChannel = paidMobileAppChannels[appCategory.type];
+    if (paidChannel) return paidChannel;
   }
 
   if (!utmSource && !utmMedium && !utmCampaign && !gclid && !gadSource) {
@@ -190,7 +188,9 @@ export function getChannel(referrer: string, querystring: string, hostname?: str
   }
 
   // Use utility functions for better categorization
-  const sourceType = getSourceType(utmSource || referringDomain);
+  // A known app is not matched by domain: "com.google.android.apps.magazines"
+  // contains "google." but is not a search source.
+  const sourceType = appCategory ? "mobile-app" : getSourceType(utmSource || referringDomain);
   const mediumType = getMediumType(utmMedium);
 
   // Apply channel detection logic (in order of precedence)
