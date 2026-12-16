@@ -13,7 +13,9 @@ export default defineConfig({
     database: process.env.POSTGRES_DB || "analytics",
     user: process.env.POSTGRES_USER || "frog",
     password: process.env.POSTGRES_PASSWORD || "frog",
-    ssl: false,
+    // TLS when POSTGRES_SSL=true, verifying the server certificate; see
+    // src/db/postgres/ssl.ts, which the app's connections use.
+    ssl: process.env.POSTGRES_SSL === "true" ? { rejectUnauthorized: true } : false,
   },
   verbose: true,
   schemaFilter: ["public"],

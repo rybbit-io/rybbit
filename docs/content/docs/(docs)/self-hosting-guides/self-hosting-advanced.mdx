@@ -135,6 +135,11 @@ Then run your usual start command (for example `docker compose --profile with-we
 | `LOG_LEVEL` | `info` | Backend log level, such as `debug`, `info`, `warn`, or `error`. |
 | `DISABLE_STICKY_IDENTITY` | unset | Set to `true` to stop keeping a visitor's ID stable when their IP address rotates during a visit. |
 | `DISABLE_REDIS_ANOMALY` | unset | Set to `true` to keep bot-detection rate counters in each process instead of Redis. |
+| `POSTGRES_SSL` | unset | Set to `true` to connect to Postgres over TLS, verifying its certificate. For a managed database that requires TLS, such as Amazon RDS for PostgreSQL 15 or later. Covers migrations too. |
+| `REDIS_TLS` | unset | Set to `true` to connect to Redis over TLS, verifying its certificate. For a managed service that requires TLS, such as Amazon ElastiCache with in-transit encryption. |
+| `REDIS_USERNAME` | unset | Redis ACL username. Without it, `REDIS_PASSWORD` authenticates the default user. |
+
+The bundled Postgres and Redis containers don't serve TLS, so these only apply when the backend points at external ones. If the server's certificate comes from a private CA, such as Amazon RDS's, give Node the CA bundle with `NODE_EXTRA_CA_CERTS=/path/to/bundle.pem` and mount that file into the backend container.
 
 `update.sh` leaves `docker-compose.override.yml` in place, while it stashes edits made directly to `docker-compose.yml`.
 

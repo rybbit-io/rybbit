@@ -3,6 +3,7 @@ import dotenv from "dotenv";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import * as schema from "./schema.js";
+import { getPostgresSsl } from "./ssl.js";
 
 dotenv.config();
 
@@ -24,6 +25,7 @@ const client = postgres({
   database: process.env.POSTGRES_DB,
   username: process.env.POSTGRES_USER,
   password: process.env.POSTGRES_PASSWORD,
+  ssl: getPostgresSsl(),
   onnotice: () => {},
   max: maxConnections,
 });

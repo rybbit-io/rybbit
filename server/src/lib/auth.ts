@@ -10,6 +10,7 @@ import pg from "pg";
 import { apiKey } from "@better-auth/api-key";
 
 import { db } from "../db/postgres/postgres.js";
+import { getPostgresSsl } from "../db/postgres/ssl.js";
 import * as schema from "../db/postgres/schema.js";
 import { invitation, member, memberSiteAccess, sites, user } from "../db/postgres/schema.js";
 import { isAdminRole, isOrgRole, isSiteGrantRole, ORG_ROLES, SITE_GRANT_ROLES, type OrgRole } from "@rybbit/shared";
@@ -424,6 +425,7 @@ export const auth = betterAuth({
     database: process.env.POSTGRES_DB,
     user: process.env.POSTGRES_USER,
     password: process.env.POSTGRES_PASSWORD,
+    ssl: getPostgresSsl(),
   }),
   emailAndPassword: {
     enabled: true,
