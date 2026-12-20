@@ -104,8 +104,10 @@ export function formatDuration(duration: number): string {
  * @returns Compact duration string (e.g., "1m 10s", "45s").
  */
 export function formatShortDuration(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.round(seconds % 60);
+  // Round before splitting, so 119.6s becomes 2m rather than "1m 60s".
+  const totalSeconds = Math.round(seconds);
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
 
   if (mins > 0) {
     return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
