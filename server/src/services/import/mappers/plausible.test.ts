@@ -153,5 +153,11 @@ describe("PlausibleImportMapper", () => {
       const result = PlausibleImportMapper.transform(events, 1, "import-1");
       expect(result[0].channel).toBe("Organic Search");
     });
+
+    it("should clear self-referrers when hostname and referrer both have a www prefix", () => {
+      const events = [makeEvent({ hostname: "www.example.com", referrer: "https://www.example.com/pricing" })];
+      const result = PlausibleImportMapper.transform(events, 1, "import-1");
+      expect(result[0].referrer).toBe("");
+    });
   });
 });
