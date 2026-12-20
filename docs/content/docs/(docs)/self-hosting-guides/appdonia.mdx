@@ -1,0 +1,66 @@
+---
+title: Appdonia setup
+description: Install Rybbit on your own server with Appdonia
+---
+
+import { Steps, Step } from 'fumadocs-ui/components/steps';
+import { Callout } from 'fumadocs-ui/components/callout';
+
+This guide shows you how to install Rybbit on your own server with [Appdonia](https://appdonia.com), a platform that deploys open-source applications on servers you own. Appdonia runs the official Rybbit Docker images and sets up the domain, the HTTPS certificate and the secrets for you.
+
+<Callout type="info">
+Appdonia is a third-party service. It is not developed or supported by the Rybbit team.
+</Callout>
+
+## Prerequisites
+
+- An Appdonia account
+- A server connected to Appdonia with at least 2 GB of memory (ClickHouse needs it)
+- A domain name pointed to your server (e.g. `tracking.yourdomain.com`), or a free address from Appdonia
+
+## Setup Steps
+
+<Steps>
+<Step>
+### Open the Rybbit page on Appdonia
+
+Go to the [Rybbit page on Appdonia](https://appdonia.com/self-host/rybbit) and click the install button.
+
+</Step>
+
+<Step>
+### Choose the server and the domain
+
+Pick the server to install on and enter your domain. Appdonia gets the HTTPS certificate for it.
+
+</Step>
+
+<Step>
+### Deploy
+
+Start the deployment. Appdonia installs these services with Docker Compose:
+
+- `rybbit-backend` and `rybbit-client` (official images from `ghcr.io/rybbit-io`)
+- PostgreSQL
+- ClickHouse
+- Redis
+
+The client is served on your domain and the backend on the `/api` path of the same domain. `BETTER_AUTH_SECRET` and the database passwords are generated for you.
+
+</Step>
+
+<Step>
+### Create your account
+
+Open your domain and sign up. The first account you create is the admin account.
+
+<Callout type="warning">
+After creating your account, you may want to set `DISABLE_SIGNUP=true` in the app's environment settings on Appdonia and redeploy, so nobody else can sign up.
+</Callout>
+
+</Step>
+</Steps>
+
+## Next steps
+
+Add your first site in Rybbit and put the tracking script on it. See [Tracking Script](/docs/script) for details.
