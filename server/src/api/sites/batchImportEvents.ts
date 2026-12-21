@@ -1,6 +1,7 @@
 import { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { clickhouse } from "../../db/clickhouse/clickhouse.js";
+import { toWellFormedRows } from "../../db/clickhouse/wellFormed.js";
 import { updateImportProgress, completeImport, getImportById } from "../../services/import/importStatusManager.js";
 import { UmamiEvent, UmamiImportMapper } from "../../services/import/mappers/umami.js";
 import { SimpleAnalyticsEvent, SimpleAnalyticsImportMapper } from "../../services/import/mappers/simpleAnalytics.js";
@@ -106,7 +107,7 @@ export async function batchImportEvents(request: FastifyRequest<BatchImportReque
       if (eventsWithinQuota.length > 0) {
         await clickhouse.insert({
           table: "events",
-          values: eventsWithinQuota,
+          values: toWellFormedRows(eventsWithinQuota),
           format: "JSONEachRow",
           // Merge conflicting JSON paths, but don't let ClickHouse skip rows here:
           // the counts below assume every submitted row was stored.

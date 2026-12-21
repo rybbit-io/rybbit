@@ -1,5 +1,6 @@
 import { clickhouse } from "../../db/clickhouse/clickhouse.js";
 import { toClickHouseDateTime } from "../../db/clickhouse/dateTime.js";
+import { toWellFormedRows } from "../../db/clickhouse/wellFormed.js";
 import { lookupAsn } from "../../db/geolocation/asn.js";
 import { getLocation } from "../../db/geolocation/geolocation.js";
 import { createServiceLogger } from "../../lib/logger/logger.js";
@@ -152,7 +153,7 @@ class PageviewQueue {
       // Bulk insert into database
       await clickhouse.insert({
         table: "events",
-        values: processedPageviews,
+        values: toWellFormedRows(processedPageviews),
         format: "JSONEachRow",
         clickhouse_settings: EVENTS_INSERT_SETTINGS,
       });

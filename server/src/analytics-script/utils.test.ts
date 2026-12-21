@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { patternToRegex, findMatchingPattern, debounce, isOutboundLink, parseJsonSafely } from "./utils.js";
+import {
+  patternToRegex,
+  findMatchingPattern,
+  debounce,
+  isOutboundLink,
+  parseJsonSafely,
+  truncateText,
+} from "./utils.js";
 
 describe("utils", () => {
   describe("patternToRegex", () => {
@@ -151,6 +158,20 @@ describe("utils", () => {
 
     it("should enforce array type when fallback is array", () => {
       expect(parseJsonSafely('{"not": "array"}', [])).toEqual([]);
+    });
+  });
+
+  describe("truncateText", () => {
+    it("should leave short text unchanged", () => {
+      expect(truncateText("Buy now", 100)).toBe("Buy now");
+    });
+
+    it("should cut before an emoji that crosses the limit", () => {
+      expect(truncateText("ab🚀", 3)).toBe("ab");
+    });
+
+    it("should keep an emoji that ends exactly at the limit", () => {
+      expect(truncateText("ab🚀c", 4)).toBe("ab🚀");
     });
   });
 });
