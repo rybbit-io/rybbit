@@ -23,13 +23,21 @@ RUN pnpm run build:server
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store \
     pnpm --filter rybbit-backend deploy --legacy --prod --store-dir /pnpm/store /prod/server
 
+FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS esbuild
+ENV CGO_ENABLED=0
+# drizzle-kit still requires these esbuild versions. Rebuild them with a patched Go toolchain.
+RUN set -eu; \
+    for version in 0.18.20 0.25.12; do \
+      GOBIN="/compiled/$version" go install -trimpath "github.com/evanw/esbuild/cmd/esbuild@v$version"; \
+    done
+
 # Runtime image
 FROM node:24.22.1-alpine
 
 WORKDIR /app
 
 # Install PostgreSQL client for migrations and Chromium for Puppeteer PDF generation
-RUN apk add --no-cache \
+RUN apk upgrade --no-cache && apk add --no-cache \
     postgresql-client \
     chromium \
     nss \
@@ -44,6 +52,18 @@ ENV PUPPETEER_SKIP_DOWNLOAD=true
 
 # Copy built application and dependencies
 COPY --from=builder /prod/server ./
+
+RUN --mount=type=bind,from=esbuild,source=/compiled,target=/compiled set -eu; \
+    find node_modules/.pnpm -type f -path '*/bin/esbuild' | while IFS= read -r executable; do \
+      case "$executable" in \
+        *@0.18.20/*) version=0.18.20 ;; \
+        *@0.25.12/*) version=0.25.12 ;; \
+        *) echo "Unexpected esbuild path: $executable" >&2; exit 1 ;; \
+      esac; \
+      cp "/compiled/$version/esbuild" "$executable"; \
+      test "$("$executable" --version)" = "$version"; \
+    done; \
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 # Make the entrypoint executable
 RUN chmod +x ./docker-entrypoint.sh

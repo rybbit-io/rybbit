@@ -1,3 +1,4 @@
+import { normalizeExcludedIPv4 } from "@rybbit/shared";
 import { Address4, Address6 } from "ip-address";
 import { lookupAsn, type AsnLookup } from "../../db/geolocation/asn.js";
 import { getLocation } from "../../db/geolocation/geolocation.js";
@@ -99,7 +100,7 @@ function matchesGlob(value: string, pattern: string): boolean {
  */
 function canonicalizeIP(ip: string): string {
   try {
-    return new Address4(ip).correctForm();
+    return new Address4(normalizeExcludedIPv4(ip)).correctForm();
   } catch {
     try {
       return new Address6(ip).correctForm();
