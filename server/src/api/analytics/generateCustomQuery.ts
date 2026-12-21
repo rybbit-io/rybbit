@@ -20,10 +20,25 @@ const requestBodySchema = z.object({
   history: z.array(generationMessageSchema).max(12).optional().default([]),
 });
 
-function extractSql(content: string) {
+// Body of the first ``` fenced block, without the optional "sql" tag and the
+// whitespace after it, or null when there is no closed fence. An indexOf scan
+// instead of /```(?:sql)?\s*([\s\S]*?)```/i, which is quadratic on an unclosed
+// fence followed by a long run of whitespace.
+function fencedBody(text: string): string | null {
+  const open = text.indexOf("```");
+  if (open === -1) return null;
+  const close = text.indexOf("```", open + 3);
+  if (close === -1) return null;
+
+  let start = open + 3;
+  if (text.slice(start, start + 3).toLowerCase() === "sql") start += 3;
+  while (start < close && /\s/.test(text[start])) start++;
+  return text.slice(start, close);
+}
+
+export function extractSql(content: string) {
   const trimmed = content.trim();
-  const fencedSql = trimmed.match(/```(?:sql)?\s*([\s\S]*?)```/i);
-  const sql = fencedSql?.[1] ?? trimmed;
+  const sql = fencedBody(trimmed) ?? trimmed;
   return normalizeCustomQuery(sql.replace(/^sql\s*:/i, ""));
 }
 
