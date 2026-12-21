@@ -1,6 +1,7 @@
 "use client";
 
 import { AuthError } from "@/components/auth/AuthError";
+import { useOidcSignInError } from "@/components/auth/SocialButtons";
 import { CheckoutModal } from "@/components/subscription/components/CheckoutModal";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -68,7 +69,9 @@ export function ClaimSiteDialog({
   } = useUserOrganizations({ enabled: !!user });
 
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string>();
+  // Shown on the account step until the user tries again, which sets error.
+  const oidcError = useOidcSignInError();
 
   // Account step
   const [email, setEmail] = useState("");
@@ -164,7 +167,7 @@ export function ClaimSiteDialog({
       );
 
       if (signupError) {
-        setError(signupError.message ?? "");
+        setError(signupError.message || t("An error occurred during signup"));
         return;
       }
 
@@ -334,6 +337,8 @@ export function ClaimSiteDialog({
         open={open && !checkoutClientSecret}
         onOpenChange={next => {
           if (isLoading) return;
+          // Once dismissed, the provider's error from the URL has been seen.
+          if (!next) setError(current => current ?? "");
           if (!next && planOrganizationId) finish();
           else onOpenChange(next);
         }}
@@ -391,7 +396,7 @@ export function ClaimSiteDialog({
 
           <div className="flex flex-col gap-4">
             {renderContent()}
-            <AuthError error={error} />
+            <AuthError error={error ?? (user ? undefined : oidcError)} />
           </div>
         </DialogContent>
       </Dialog>

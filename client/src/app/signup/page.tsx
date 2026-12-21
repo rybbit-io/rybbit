@@ -1,6 +1,7 @@
 "use client";
 
 import { AuthError } from "@/components/auth/AuthError";
+import { useOidcSignInError } from "@/components/auth/SocialButtons";
 import { CheckoutModal } from "@/components/subscription/components/CheckoutModal";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Check } from "lucide-react";
@@ -43,7 +44,10 @@ function SignupPageContent() {
     setStepParam(step);
   };
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string>("");
+  const [error, setError] = useState<string>();
+  // Shown on the account step until the user tries again, which sets error.
+  // The URL keeps it on later steps, where it no longer applies.
+  const oidcError = useOidcSignInError();
   const router = useRouter();
 
   // Step 1: Account creation
@@ -93,7 +97,7 @@ function SignupPageContent() {
       }
 
       if (error) {
-        setError(error.message ?? "");
+        setError(error.message || t("An error occurred during signup"));
       }
     } catch (error) {
       setError(String(error));
@@ -374,7 +378,7 @@ function SignupPageContent() {
           {/* Content area */}
           <div className="flex flex-col gap-4">
             {renderStepContent()}
-            <AuthError error={error} />
+            <AuthError error={error ?? (currentStep === 1 ? oidcError : undefined)} />
           </div>
         </div>
 

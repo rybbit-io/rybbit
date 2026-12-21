@@ -27,6 +27,7 @@ vi.mock("next-intl", () => ({
 vi.mock("next/navigation", () => ({
   useParams: () => ({ transferId: "tr_1" }),
   useRouter: () => ({ push: mocks.push }),
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock("@/lib/auth", () => ({

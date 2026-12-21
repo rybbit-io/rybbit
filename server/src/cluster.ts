@@ -31,12 +31,31 @@ process.on("unhandledRejection", reason => {
 const requestedWorkers = process.env.CLUSTER_WORKERS;
 const workerCount = requestedWorkers === undefined || requestedWorkers === "" ? 0 : parseInt(requestedWorkers, 10);
 
+// Reads the OpenID Connect settings up front, so a misconfiguration stops the
+// server with a clear message.
+async function checkOidcConfig() {
+  try {
+    const { OIDC_CONFIG, warnAboutInsecureEndpoints } = await import("./lib/oidc.js");
+    // Once, from here, rather than from every worker's auth.
+    if (OIDC_CONFIG) void warnAboutInsecureEndpoints(OIDC_CONFIG);
+  } catch (error) {
+    const isConfigError = error instanceof Error && error.name === "OidcConfigError";
+    logger.error({ err: error }, isConfigError ? "Invalid OpenID Connect configuration" : "Failed to load the server");
+    process.exit(1);
+  }
+}
+
 if (workerCount === 0) {
   // Single-process mode — no clustering, same as running index.ts directly
   logger.info("CLUSTER_WORKERS=0, running in single-process mode");
+  await checkOidcConfig();
   import("./index.js");
 } else if (cluster.isPrimary) {
   logger.info(`Primary process ${process.pid} starting with ${workerCount} workers`);
+
+  // Workers read them when they load; a bad configuration would crash every
+  // worker as soon as it is forked again.
+  await checkOidcConfig();
 
   // Initialize databases once before forking workers
   try {

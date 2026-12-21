@@ -33,7 +33,7 @@ export function AccountStep({
   isLoading,
   onSubmit,
   setError,
-  socialCallbackURL = "/signup?step=2",
+  socialCallbackURL,
   loginHref = "/login",
 }: AccountStepProps) {
   const t = useExtracted();
@@ -42,7 +42,14 @@ export function AccountStep({
     <div>
       <h2 className="text-2xl font-semibold mb-4">{t("Signup")}</h2>
       <div className="space-y-4">
-        <SocialButtons onError={setError} callbackURL={socialCallbackURL} mode="signup" />
+        <SocialButtons
+          onError={setError}
+          callbackURL={socialCallbackURL ?? "/signup?step=2"}
+          // On the signup page, someone who already has an account and signs in through
+          // OpenID Connect goes to their dashboard.
+          existingUserCallbackURL={socialCallbackURL ? undefined : "/"}
+          mode="signup"
+        />
         {/* A real form, so Enter submits and the browser checks required/type/minLength first */}
         <form
           onSubmit={e => {
