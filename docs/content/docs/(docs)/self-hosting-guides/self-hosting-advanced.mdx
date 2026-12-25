@@ -107,14 +107,13 @@ HOST_CLIENT_PORT="127.0.0.1:3002:3002"
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `CLUSTER_WORKERS` | `4` | Number of backend worker processes. `0` runs a single process. |
-| `DASHBOARD_CACHE_TTL_SECONDS` | `30` | How long dashboard query results are cached in Redis, in seconds. The maximum is 30; `0` disables the cache. Not in 2.9.2; applies to `edge` images and the next release. |
+| `DASHBOARD_CACHE_TTL_SECONDS` | `30` | How long dashboard query results are cached in Redis, in seconds. The maximum is 30; `0` disables the cache. Added in 2.10. |
 | `CLICKHOUSE_QUERY_PASSWORD` | `CLICKHOUSE_PASSWORD` | Password for the read-only `rybbit_query` ClickHouse user the backend creates for custom SQL queries, such as the MCP `run_query` tool. |
 | `DISABLE_TELEMETRY` | unset | Set to `true` to turn off [anonymous usage telemetry](/docs/managing-your-installation#anonymous-usage-telemetry). |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | unset | An [OpenRouter](https://openrouter.ai) key and model for generating custom SQL queries from plain-language questions. |
 | `LITE_DASHBOARD` | unset | For very high-traffic installs. Set to `true` and the backend keeps hourly rollup tables and serves the site list from them. The rollups only see new events: on an install that already has data, run `docker compose run --rm --no-deps backend node dist/scripts/backfillLiteDashboardMVs.js --cutoff "<YYYY-MM-DD HH:MM:SS>"` once, with the cutoff at the moment you enabled it. |
-| `DEPLOYMENT` | unset | Shows the Query and Dashboards pages and the admin panel in the client. |
 
-`LITE_DASHBOARD` and `DEPLOYMENT` are compiled into the client when its image is built. The prebuilt images are built without them, so with prebuilt images `LITE_DASHBOARD` only changes the backend and `DEPLOYMENT` does nothing. To use them fully, build the images yourself with `docker compose build` after setting them in `.env`.
+`LITE_DASHBOARD` is also compiled into the client when its image is built. The prebuilt images are built without it, so with prebuilt images it only changes the backend. To use it fully, build the images yourself with `docker compose build` after setting it in `.env`.
 
 ### Variables that aren't in docker-compose.yml
 
@@ -132,7 +131,7 @@ Then run your usual start command (for example `docker compose --profile with-we
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `SESSION_REPLAY_MAX_MB_PER_SESSION` | `50` | Stops storing replay data for a session once it reaches this many MB. `0` removes the cap. Not in 2.9.2; applies to `edge` images and the next release. |
+| `SESSION_REPLAY_MAX_MB_PER_SESSION` | `50` | Stops storing replay data for a session once it reaches this many MB. `0` removes the cap. Added in 2.10. |
 | `LOG_LEVEL` | `info` | Backend log level, such as `debug`, `info`, `warn`, or `error`. |
 | `DISABLE_STICKY_IDENTITY` | unset | Set to `true` to stop keeping a visitor's ID stable when their IP address rotates during a visit. |
 | `DISABLE_REDIS_ANOMALY` | unset | Set to `true` to keep bot-detection rate counters in each process instead of Redis. |
@@ -141,13 +140,9 @@ Then run your usual start command (for example `docker compose --profile with-we
 
 ## ClickHouse Timezone
 
-<Callout type="info">
-This section applies to the first release after 2.9.2 and to `edge` images. The current `latest` images (2.9.2) don't include the UTC change yet.
-</Callout>
-
 Rybbit stores every timestamp as a UTC instant and converts to your dashboard timezone when it queries. Every time column is declared `DateTime('UTC')`, and the backend writes timestamps with an explicit UTC offset, so the ClickHouse server's own `<timezone>` setting does not change what gets stored. Leave it at the default (UTC) unless you have a reason not to; the backend logs a warning at startup if it is anything else.
 
-### Upgrading from 2.9.2 or earlier on a non-UTC ClickHouse
+### Upgrading to 2.10 from 2.9.3 or earlier on a non-UTC ClickHouse
 
 Before this change the backend wrote timezone-less strings, which ClickHouse read in the server's timezone. If your ClickHouse was configured for anything but UTC, two things need attention after upgrading:
 
@@ -166,7 +161,7 @@ Before this change the backend wrote timezone-less strings, which ClickHouse rea
 
    Repeat for `bot_events` and `bot_observations` (partitioned on `timestamp`), and `session_replay_events` (`timestamp`), `session_replay_metadata` and `session_replay_metadata_v2` (`start_time`). With `LITE_DASHBOARD=true`, do the same for `sessions_mv_target` (`start_time`) and the `*_hourly_mv_target` tables (`event_hour`); `session_hourly_mv_target` is rebuilt by its view every hour and can be skipped. On `ReplacingMergeTree` and `AggregatingMergeTree` tables compare `count()` with `FINAL`, since background merges can change the raw count. Materialized views stay attached to the swapped-in table. The copy rewrites every row, so run it off-peak. Step 2's copy also re-partitions every row it writes, so a table you fix there can skip this step. Start the backend when you are done, unless you continue with step 2.
 
-2. **Shifted timestamps.** Keep the backend stopped for this step too: any event that arrives between the copy and the swap ends up only in the table you drop. Rows written by rybbit-backend 2.9.0, 2.9.1, or 2.9.2 while ClickHouse was not in UTC were stored shifted by the server's offset (the dashboard looked frozen at the upgrade time). Rows written by 2.8.0 or earlier were shifted only if the backend container's `TZ` differed from the ClickHouse timezone. Rybbit cannot correct these automatically: a shifted row and a correct row can carry the same timestamp, so only you know which rows the old backend wrote. If you want them fixed, use the same copy-and-swap on the `events` table with your own bounds, then rebuild the rollups from it:
+2. **Shifted timestamps.** Keep the backend stopped for this step too: any event that arrives between the copy and the swap ends up only in the table you drop. Rows written by rybbit-backend 2.9.0 through 2.9.3 while ClickHouse was not in UTC were stored shifted by the server's offset (the dashboard looked frozen at the upgrade time). Rows written by 2.8.0 or earlier were shifted only if the backend container's `TZ` differed from the ClickHouse timezone. Rybbit cannot correct these automatically: a shifted row and a correct row can carry the same timestamp, so only you know which rows the old backend wrote. If you want them fixed, use the same copy-and-swap on the `events` table with your own bounds, then rebuild the rollups from it:
 
    ```sql
    CREATE TABLE events_fixed AS events;
@@ -181,3 +176,25 @@ Before this change the backend wrote timezone-less strings, which ClickHouse rea
    ```
 
    Replace `<written by the old backend>` with a predicate that is true only for rows the old backend wrote, for example a `timestamp` range that ends before the upgraded backend started, minus the server offset. Run it once: applying it twice shifts rows twice. Do it before importing historical data from another tool. Afterwards, if you run with `LITE_DASHBOARD=true`, rebuild its rollups with `docker compose run --rm --no-deps backend node dist/scripts/backfillLiteDashboardMVs.js --truncate` (the rollup tables only exist with that setting). Drop `events_fixed`, and only then start the backend. The same applies to `bot_events`, `bot_observations` and the two `session_replay_metadata` tables; replay event timestamps were always written as epoch numbers and are correct as they are.
+
+## Session Replays After Upgrading From 2.8 or Earlier
+
+2.9.0 moved replay metadata to a new table, `session_replay_metadata_v2`, and the dashboard only reads that one. Replays recorded before the upgrade are still stored, but their metadata sits in the old `session_replay_metadata` table, so they don't appear in the replay list. Replays are kept for 30 days, so this only matters in the first month after upgrading.
+
+To bring them back, run this once in ClickHouse (`docker exec -it clickhouse clickhouse-client --password <CLICKHOUSE_PASSWORD> --database analytics`). It copies only sessions the new table doesn't have yet, so it's safe to run more than once:
+
+```sql
+INSERT INTO session_replay_metadata_v2 (
+  site_id, session_id, user_id, identified_user_id, start_time, end_time,
+  event_count, compressed_size_bytes, page_url, country, region, city, lat, lon,
+  browser, browser_version, operating_system, operating_system_version, language,
+  screen_width, screen_height, device_type, channel, hostname, referrer, has_replay_data
+)
+SELECT
+  site_id, session_id, user_id, identified_user_id, start_time, end_time,
+  event_count, compressed_size_bytes, page_url, country, region, city, lat, lon,
+  browser, browser_version, operating_system, operating_system_version, language,
+  screen_width, screen_height, device_type, channel, hostname, referrer, has_replay_data
+FROM session_replay_metadata FINAL
+WHERE (site_id, session_id) NOT IN (SELECT site_id, session_id FROM session_replay_metadata_v2);
+```
