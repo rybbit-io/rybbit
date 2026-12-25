@@ -151,11 +151,14 @@ export function parseSDKUserAgent(userAgent: string): {
   osVersion: string;
   deviceModel: string;
 } | null {
-  // Bounds the regex backtracking cost; matches the 512 B payload limit.
+  // Matches the 512 B payload limit.
   if (userAgent.length > 512) return null;
+  // The patterns give every position a single reading, so an input that does
+  // not match is rejected without backtracking over whitespace or slashes.
+  // Captures keep their surrounding whitespace and are trimmed below.
   // 3-part format (with packageName)
   const match3 = userAgent.match(
-    /^(.+?)\/(\S+)\s+\([^;]+;\s*(\w+)\s+([^;]+);\s*([^)]+)\)\s+\S+\/\S+$/
+    /^(.+?)\/(\S+)\s+\([^;]+;\s*(\w+)\s([^;]+);([^)]+)\)\s+\S[^\s\/]*\/\S+$/
   );
   if (match3) {
     return {
@@ -169,7 +172,7 @@ export function parseSDKUserAgent(userAgent: string): {
 
   // 2-part format (without packageName)
   const match2 = userAgent.match(
-    /^(.+?)\/(\S+)\s+\((\w+)\s+([^;]+);\s*([^)]+)\)\s+\S+\/\S+$/
+    /^(.+?)\/(\S+)\s+\((\w+)\s([^;]+);([^)]+)\)\s+\S[^\s\/]*\/\S+$/
   );
   if (match2) {
     return {

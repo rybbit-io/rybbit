@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { FastifyRequest } from "fastify";
 import { UAParser } from "ua-parser-js";
-import { getDeviceType, getIpAddress, normalizeOrigin } from "./utils.js";
+import { getDeviceType, getIpAddress, normalizeOrigin, parseSDKUserAgent } from "./utils.js";
 
 function requestWithHeaders(headers: Record<string, string | string[]>, ip = "198.51.100.10"): FastifyRequest {
   return { headers, ip } as unknown as FastifyRequest;
@@ -176,6 +176,72 @@ describe("getDeviceType", () => {
     expect(deviceType("", 768, 1024)).toBe("Tablet");
     expect(deviceType("", 390, 844)).toBe("Mobile");
     expect(deviceType("", 0, 0)).toBe("Mobile");
+  });
+});
+
+describe("parseSDKUserAgent", () => {
+  it("parses the 3-part format sent by the SDKs", () => {
+    expect(
+      parseSDKUserAgent("ExampleApp/1.4.2 (com.example.app; Android 14; Pixel 8) RybbitFlutter/0.2.4")
+    ).toEqual({
+      browser: "ExampleApp",
+      browserVersion: "1.4.2",
+      os: "Android",
+      osVersion: "14",
+      deviceModel: "Pixel 8",
+    });
+  });
+
+  it("parses the 2-part format without a package name", () => {
+    expect(parseSDKUserAgent("ExampleApp/1.4.2 (iOS 18.2; iPhone16,2) RybbitFlutter/0.2.4")).toEqual({
+      browser: "ExampleApp",
+      browserVersion: "1.4.2",
+      os: "iOS",
+      osVersion: "18.2",
+      deviceModel: "iPhone16,2",
+    });
+  });
+
+  it("keeps slashes and spaces in the app name and trims padded fields", () => {
+    expect(
+      parseSDKUserAgent("A/B Test/2.0 (com.example.ab;  Android   14 ;  Pixel 8  )   Rybbit/Flutter/0.3.0")
+    ).toEqual({
+      browser: "A/B Test",
+      browserVersion: "2.0",
+      os: "Android",
+      osVersion: "14",
+      deviceModel: "Pixel 8",
+    });
+  });
+
+  it("returns null for browser and library user agents", () => {
+    const userAgents = [
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36",
+      "Dart/3.9 (dart:io)",
+      "curl/8.5.0",
+      "",
+    ];
+    for (const userAgent of userAgents) {
+      expect(parseSDKUserAgent(userAgent)).toBeNull();
+    }
+  });
+
+  it("rejects a hostile near-match without backtracking", () => {
+    // Many ways to split the name, the whitespace runs and the SDK token, and
+    // a trailing character that makes every one of them fail.
+    const slashes = "a/".repeat(61);
+    const userAgent = `${slashes}1 (p;a${" ".repeat(122)}v;${" ".repeat(122)}d) ${slashes}a !`;
+    expect(userAgent.length).toBeLessThanOrEqual(512);
+
+    const startedAt = performance.now();
+    expect(parseSDKUserAgent(userAgent)).toBeNull();
+    expect(performance.now() - startedAt).toBeLessThan(100);
+  });
+
+  it("rejects anything longer than the payload limit", () => {
+    const userAgent = `ExampleApp/1.0 (com.example.app; Android 14; ${"x".repeat(512)}) RybbitFlutter/0.2.4`;
+    expect(parseSDKUserAgent(userAgent)).toBeNull();
   });
 });
 
