@@ -271,16 +271,13 @@ export const shiftTimeBackward = (time: Time, zone: string): Time | null => {
     const startDate = DateTime.fromISO(time.startDate);
     const endDate = DateTime.fromISO(time.endDate);
 
-    const daysBetweenStartAndEnd = endDate.diff(startDate, "days").days;
-    if (daysBetweenStartAndEnd === 0) {
-      const previousDate = startDate.minus({ days: 1 }).toISODate() ?? "";
-      return { mode: "range", startDate: previousDate, endDate: previousDate };
-    }
+    // Both ends are part of the range, so 8-14 March is 7 days long, not 6.
+    const rangeDays = endDate.diff(startDate, "days").days + 1;
 
     return {
       mode: "range",
-      startDate: startDate.minus({ days: daysBetweenStartAndEnd }).toISODate() ?? "",
-      endDate: startDate.toISODate() ?? "",
+      startDate: startDate.minus({ days: rangeDays }).toISODate() ?? "",
+      endDate: endDate.minus({ days: rangeDays }).toISODate() ?? "",
     };
   }
 
@@ -344,26 +341,18 @@ export const shiftTimeForward = (time: Time, zone: string, now: DateTime = DateT
     const startDate = DateTime.fromISO(time.startDate, { zone });
     const endDate = DateTime.fromISO(time.endDate, { zone });
 
-    const daysBetweenStartAndEnd = endDate.diff(startDate, "days").days;
-    if (daysBetweenStartAndEnd === 0) {
-      const proposedDate = startDate.plus({ days: 1 });
-      if (proposedDate > now) {
-        return null;
-      }
-
-      const nextDate = proposedDate.toISODate() ?? "";
-      return { mode: "range", startDate: nextDate, endDate: nextDate };
-    }
+    const rangeDays = endDate.diff(startDate, "days").days + 1;
+    const proposedStart = startDate.plus({ days: rangeDays });
 
     // Don't allow moving forward if it would put the entire range in the future
-    if (startDate.plus({ days: daysBetweenStartAndEnd }) > now) {
+    if (proposedStart > now) {
       return null;
     }
 
     return {
       mode: "range",
-      startDate: startDate.plus({ days: daysBetweenStartAndEnd }).toISODate() ?? "",
-      endDate: endDate.plus({ days: daysBetweenStartAndEnd }).toISODate() ?? "",
+      startDate: proposedStart.toISODate() ?? "",
+      endDate: endDate.plus({ days: rangeDays }).toISODate() ?? "",
     };
   }
 
