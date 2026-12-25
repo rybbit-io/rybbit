@@ -39,7 +39,7 @@ const site = {
 
 const mobileSite = { ...site, type: "mobile" };
 
-const SDK_USER_AGENT = "MyApp/1.4.2 (cz.nkshub.myapp; Android 14; SM-G991B) RybbitFlutter/0.2.5";
+const SDK_USER_AGENT = "MyApp/1.4.2 (com.example.app; Android 14; SM-G991B) RybbitFlutter/0.2.5";
 
 function request(headers: Record<string, string | string[]>, ip = "198.51.100.10"): FastifyRequest {
   return { headers, ip } as unknown as FastifyRequest;
