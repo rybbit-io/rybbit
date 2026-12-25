@@ -1,7 +1,7 @@
 import { getRequestConfig } from "next-intl/server";
 import { cookies, headers } from "next/headers";
 
-const SUPPORTED_LOCALES = ["en", "de", "fr", "zh", "es", "pl", "it", "ko", "pt", "ja", "cs", "uk"] as const;
+const SUPPORTED_LOCALES = ["en", "de", "fr", "zh", "zh-TW", "es", "pl", "it", "ko", "pt", "ja", "cs", "uk"] as const;
 type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
 
 function isSupportedLocale(locale: string): locale is SupportedLocale {
@@ -13,13 +13,19 @@ function getLocaleFromAcceptLanguage(acceptLanguage: string): SupportedLocale {
     .split(",")
     .map((part) => {
       const [lang, q] = part.trim().split(";q=");
-      return { lang: lang.trim().split("-")[0].toLowerCase(), q: q ? parseFloat(q) : 1 };
+      return { lang: lang.trim().toLowerCase(), q: q ? parseFloat(q) : 1 };
     })
     .sort((a, b) => b.q - a.q);
 
   for (const { lang } of languages) {
-    if (isSupportedLocale(lang)) {
-      return lang;
+    // Traditional Chinese regions/scripts map to zh-TW before falling
+    // back to the base language (which would resolve to Simplified zh).
+    if (/^zh-(tw|hk|mo|hant)/.test(lang)) {
+      return "zh-TW";
+    }
+    const base = lang.split("-")[0];
+    if (isSupportedLocale(base)) {
+      return base;
     }
   }
 

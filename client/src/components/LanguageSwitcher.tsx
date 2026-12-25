@@ -16,6 +16,7 @@ const LOCALE_OPTIONS = [
   { value: "de", label: "Deutsch", country: "DE" },
   { value: "fr", label: "Français", country: "FR" },
   { value: "zh", label: "简体中文", country: "CN" },
+  { value: "zh-TW", label: "繁體中文", country: "TW" },
   { value: "es", label: "Español", country: "ES" },
   { value: "pl", label: "Polski", country: "PL" },
   { value: "it", label: "Italiano", country: "IT" },
