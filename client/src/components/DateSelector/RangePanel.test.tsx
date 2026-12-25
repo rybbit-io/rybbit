@@ -487,10 +487,18 @@ describe("RangePanel footer", () => {
 
 describe("RangePanel calendar", () => {
   it("does not let a future day be picked", () => {
-    const { container } = renderPanel({ mode: "day", day: new Date().toISOString().slice(0, 10) });
+    // Pin "today" mid-month: on the last day of a month the visible month has
+    // no future days left, so the assertion below had nothing to find.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 5, 15, 12));
+    try {
+      const { container } = renderPanel({ mode: "day", day: "2026-06-15" });
 
-    const disabled = container.querySelectorAll("button[disabled][data-day]");
-    expect(disabled.length).toBeGreaterThan(0);
+      const disabled = container.querySelectorAll("button[disabled][data-day]");
+      expect(disabled.length).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("offers month and year dropdowns rather than only chevrons", () => {

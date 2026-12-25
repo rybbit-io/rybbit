@@ -541,12 +541,18 @@ async function organizationsRoutes(fastify: FastifyInstance) {
   fastify.post("/organizations/:organizationId/site-cards", org("analytics:read"), getSiteCards);
   fastify.post("/organizations/:organizationId/sites", org("sites:create"), addSite);
   // Landing-page domain input: creates an owner-less site reachable only by
-  // its private link key. Public, so cap creations per IP.
-  fastify.post(
-    "/sites/unclaimed",
-    { ...unclaimedSiteRouteOptions, config: { ...unclaimedSiteRouteOptions.config, access: "public" as RouteAccess } },
-    createUnclaimedSite
-  );
+  // its private link key. Public, so cap creations per IP. Cloud only: on a
+  // self-hosted install it would let anyone without an account create sites.
+  if (IS_CLOUD) {
+    fastify.post(
+      "/sites/unclaimed",
+      {
+        ...unclaimedSiteRouteOptions,
+        config: { ...unclaimedSiteRouteOptions.config, access: "public" as RouteAccess },
+      },
+      createUnclaimedSite
+    );
+  }
   fastify.post(
     "/sites/:siteId/claim",
     { ...authenticated({ resource: "sites", action: "write" }), bodyLimit: 1024 },

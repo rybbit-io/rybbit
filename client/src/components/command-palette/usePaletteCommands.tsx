@@ -42,7 +42,7 @@ import { Favicon } from "@/components/Favicon";
 import { useAppEnv } from "@/hooks/useIsProduction";
 import { useOrgPermissions } from "@/hooks/usePermissions";
 import { authClient } from "@/lib/auth";
-import { DEPLOYMENT, IS_CLOUD } from "@/lib/const";
+import { IS_CLOUD } from "@/lib/const";
 import { getDashboardTimeForRange, setStoredDashboardDefaultTimeRange } from "@/lib/defaultTimeRange";
 import { getSiteRouteContext } from "@/lib/siteRoute";
 import { useStore, useTimezone } from "@/lib/store";
@@ -51,15 +51,7 @@ import { getActiveSiteId, getSwitchSitePath, hasDateSelector } from "./routes";
 import { showOverlay } from "./store";
 
 export type CommandGroup =
-  | "site"
-  | "sites"
-  | "goals"
-  | "funnels"
-  | "dashboards"
-  | "date"
-  | "navigate"
-  | "theme"
-  | "preferences";
+  "site" | "sites" | "goals" | "funnels" | "dashboards" | "date" | "navigate" | "theme" | "preferences";
 
 export type PaletteCommand = {
   /** Unique and stable: cmdk tracks the selected row by it. */
@@ -125,7 +117,6 @@ export function usePaletteCommands(entityCommands: PaletteCommand[]): {
     !subscription?.planName?.startsWith("appsumo") &&
     !isSubscriptionLoading &&
     appEnv !== "demo";
-  const canQuery = IS_CLOUD || !!DEPLOYMENT;
 
   const sections: { route: string; label: string; icon: ReactNode; keywords?: string; visible?: boolean }[] =
     siteId === null
@@ -152,8 +143,8 @@ export function usePaletteCommands(entityCommands: PaletteCommand[]): {
             visible: IS_CLOUD && !isMobileSite,
           },
           { route: "api-playground", label: t("API Playground"), icon: <Code />, visible: isDesktop },
-          { route: "query", label: t("Query"), icon: <Database />, keywords: t("SQL"), visible: canQuery },
-          { route: "dashboards", label: t("Dashboards"), icon: <LayoutGrid />, visible: canQuery },
+          { route: "query", label: t("Query"), icon: <Database />, keywords: t("SQL") },
+          { route: "dashboards", label: t("Dashboards"), icon: <LayoutGrid /> },
         ];
 
   const sectionCommands: PaletteCommand[] = sections
@@ -328,7 +319,7 @@ export function useSiteEntityCommands(siteId: number): PaletteCommand[] {
   // The goals endpoint caps a page at 100.
   const { data: goals } = useGetGoals({ pageSize: 100 });
   const { data: funnels } = useGetFunnels(siteId);
-  const { data: dashboards } = useGetDashboards(IS_CLOUD || DEPLOYMENT ? siteId : undefined);
+  const { data: dashboards } = useGetDashboards(siteId);
 
   // Keep the time and filters, like the sidebar links do.
   const go = (path: string) => router.push(`${path}${window.location.search}`);
