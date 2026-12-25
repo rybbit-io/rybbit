@@ -11,6 +11,8 @@ interface SiteIdParams {
 }
 
 const MAX_ICON_SIZE = 50 * 1024; // 50KB
+// Base64 length of MAX_ICON_SIZE bytes; anything longer cannot fit the limit.
+const MAX_ICON_BASE64_LENGTH = Math.ceil(MAX_ICON_SIZE / 3) * 4;
 
 export async function getSiteIcon(
   request: FastifyRequest<SiteIdParams>,
@@ -66,10 +68,20 @@ export async function uploadSiteIcon(
     return reply.status(400).send({ error: "Request body is required" });
   }
 
-  const { icon } = request.body as { icon: string };
+  const { icon } = request.body as { icon?: unknown };
 
   if (!icon) {
     return reply.status(400).send({ error: "icon field is required" });
+  }
+
+  // Checked before decoding: Buffer.from() would otherwise allocate whatever
+  // size an array-like or oversized value asks for.
+  if (typeof icon !== "string") {
+    return reply.status(400).send({ error: "icon must be a base64 string" });
+  }
+
+  if (icon.length > MAX_ICON_BASE64_LENGTH) {
+    return reply.status(400).send({ error: "Icon exceeds 50KB limit" });
   }
 
   try {

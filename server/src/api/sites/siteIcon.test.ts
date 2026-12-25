@@ -1,12 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const findFirst = vi.fn();
+const update = vi.fn();
 
 vi.mock("../../db/postgres/postgres.js", () => ({
-  db: { query: { sites: { findFirst: () => findFirst() } } },
+  db: {
+    query: { sites: { findFirst: () => findFirst() } },
+    update: () => ({
+      set: (values: { icon: Buffer | null }) => ({
+        where: () => ({ returning: () => update(values) }),
+      }),
+    }),
+  },
 }));
 
-const { getSiteIcon } = await import("./siteIcon.js");
+const { getSiteIcon, uploadSiteIcon } = await import("./siteIcon.js");
 
 const ICON = Buffer.from("fake-png-bytes");
 
@@ -89,5 +97,58 @@ describe("getSiteIcon", () => {
     await getSiteIcon(request(), reply);
 
     expect(reply.statusCode).toBe(404);
+  });
+});
+
+describe("uploadSiteIcon", () => {
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.from("rest-of-the-image")]);
+  const upload = (body: unknown) => ({ params: { siteId: "42" }, body }) as any;
+
+  beforeEach(() => {
+    update.mockReset();
+    update.mockResolvedValue([{ siteId: 42 }]);
+  });
+
+  it("stores a base64 PNG", async () => {
+    const reply = replyStub();
+
+    await uploadSiteIcon(upload({ icon: PNG.toString("base64") }), reply);
+
+    expect(reply.statusCode).toBe(200);
+    expect(update).toHaveBeenCalledWith({ icon: PNG });
+  });
+
+  it("rejects a value that is not a string before decoding it", async () => {
+    const from = vi.spyOn(Buffer, "from");
+    const reply = replyStub();
+
+    // An array-like would make Buffer.from() allocate its whole `length`.
+    await uploadSiteIcon(upload({ icon: { length: 1_000_000_000 } }), reply);
+
+    expect(reply.statusCode).toBe(400);
+    expect(from).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    from.mockRestore();
+  });
+
+  it("rejects a string too long to fit the size limit before decoding it", async () => {
+    const from = vi.spyOn(Buffer, "from");
+    const reply = replyStub();
+
+    await uploadSiteIcon(upload({ icon: "A".repeat(70_000) }), reply);
+
+    expect(reply.statusCode).toBe(400);
+    expect(from).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    from.mockRestore();
+  });
+
+  it("rejects data that is not a PNG", async () => {
+    const reply = replyStub();
+
+    await uploadSiteIcon(upload({ icon: Buffer.from("not-a-png").toString("base64") }), reply);
+
+    expect(reply.statusCode).toBe(400);
+    expect(update).not.toHaveBeenCalled();
   });
 });
