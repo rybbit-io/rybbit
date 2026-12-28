@@ -86,6 +86,7 @@ describe("decideSiteExclusion", () => {
 
   it.each([
     ["a zero-padded IPv4 rule", "198.051.100.010", "198.51.100.10"],
+    ["a zero-padded IPv4 CIDR", "198.051.100.000/24", "198.51.100.10"],
     ["an upper-case IPv6 rule", "2001:DB8::1", "2001:db8::1"],
     ["an expanded IPv6 rule", "2001:0db8:0000:0000:0000:0000:0000:0001", "2001:db8::1"],
     ["an upper-case IPv6 request address", "2001:db8::1", "2001:DB8::1"],
