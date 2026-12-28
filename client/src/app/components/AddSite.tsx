@@ -372,7 +372,7 @@ export function AddSite({
             </Button>
           )}
         </DialogTrigger>
-        <DialogContent className="max-w-lg" aria-describedby={undefined}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-lg overflow-y-auto" aria-describedby={undefined}>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <AppWindow className="h-6 w-6" />
@@ -451,7 +451,7 @@ export function AddSite({
                   {t("Advanced options")}
                 </button>
                 {showAdvanced && (
-                  <div className="mt-3 max-h-[40vh] space-y-5 overflow-y-auto rounded-lg border border-neutral-150 p-4 dark:border-neutral-800">
+                  <div className="relative mt-3 max-h-[40vh] space-y-5 overflow-y-auto rounded-lg border border-neutral-150 p-4 dark:border-neutral-800">
                     <p className="text-xs text-muted-foreground">
                       {t("You can change any of these later in site settings.")}
                     </p>
