@@ -7,7 +7,7 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: "*",
-        allow: ["/", "/openapi.json", "/api/openapi.json", "/llms.txt", "/llms-full.txt", "/sitemap.xml"],
+        allow: ["/", "/openapi.json", "/api/openapi.json", "/llms.txt", "/llms-full.txt", "/sitemap.xml", "/og/image.png"],
         disallow: [
           "/api/",
           "/_next/",
@@ -16,6 +16,11 @@ export default function robots(): MetadataRoute.Robots {
           "/*?*", // URLs with query parameters
           "/404",
         ],
+      },
+      {
+        // Link-card crawler: OG image URLs carry query params, which "/*?*" above blocks
+        userAgent: "Twitterbot",
+        allow: "/",
       },
       {
         userAgent: "Googlebot",
