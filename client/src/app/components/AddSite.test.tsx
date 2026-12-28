@@ -110,7 +110,7 @@ describe("AddSite", () => {
     expect(mocks.push).not.toHaveBeenCalled();
   });
 
-  it("scrolls inside the viewport, so Add stays reachable on a phone", () => {
+  it("caps the dialog at the viewport height and lets it scroll", () => {
     openDialogAndType("example.com");
 
     // jsdom does no layout: these classes are what keeps the dialog on screen.
