@@ -123,7 +123,7 @@ export function usePaletteCommands(entityCommands: PaletteCommand[]): {
       ? []
       : [
           { route: "main", label: t("Main"), icon: <LayoutDashboard />, keywords: t("overview dashboard") },
-          { route: "pages", label: t("Pages"), icon: <File />, visible: IS_CLOUD },
+          { route: "pages", label: isMobileSite ? t("Screens") : t("Pages"), icon: <File />, visible: IS_CLOUD },
           { route: "globe", label: t("Globe"), icon: <Globe2 />, keywords: t("map") },
           { route: "bots", label: t("Bots"), icon: <Bot />, visible: IS_CLOUD },
           { route: "sessions", label: t("Sessions"), icon: <Rewind /> },
@@ -167,7 +167,14 @@ export function usePaletteCommands(entityCommands: PaletteCommand[]): {
       label: orgSite.name,
       hint: orgSite.domain !== orgSite.name ? orgSite.domain : undefined,
       keywords: orgSite.domain,
-      icon: <Favicon domain={orgSite.domain} className="h-4 w-4 rounded-sm" />,
+      icon: (
+        <Favicon
+          domain={orgSite.domain}
+          siteType={orgSite.type}
+          siteId={orgSite.siteId}
+          className="h-4 w-4 rounded-sm"
+        />
+      ),
       // Like the site selector: same section, same time and filters.
       run: () => go(getSwitchSitePath(pathname, orgSite.siteId), siteId !== null),
     }));

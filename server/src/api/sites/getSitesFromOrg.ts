@@ -85,7 +85,8 @@ export async function getSitesFromOrg(
     // apiKey and privateLinkKey are secrets (ingestion auth / private-link
     // dashboard access) and must not be exposed to org members here — the
     // client reads them from the admin-gated per-site endpoints instead.
-    const enhancedSitesData = sitesData.map(({ apiKey, privateLinkKey, accessRole, ...site }) => ({
+    // The icon is binary and served by its own endpoint, so it stays out too.
+    const enhancedSitesData = sitesData.map(({ apiKey, privateLinkKey, icon, accessRole, ...site }) => ({
       ...site,
       type: site.type || "web",
       domain: site.domain || "",
