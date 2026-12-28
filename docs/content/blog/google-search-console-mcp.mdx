@@ -9,7 +9,7 @@ author: Rybbit Team
 
 A Google Search Console MCP server lets an AI assistant such as Claude, Cursor or ChatGPT read your Search Console performance data (clicks, impressions, click-through rate and average position by query, page, country, device and date) by calling Google's Search Console API when you ask it a question. As of September 2026 Google doesn't publish one, so every option is third-party, and they come in three kinds: open-source servers you run on your own machine with your own Google Cloud credentials, hosted connectors you sign in to, and analytics tools that include Search Console in their own MCP server. This guide compares five of them on setup effort, capabilities and cost, then walks through a setup and the prompts that work.
 
-Disclosure: we build [Rybbit](https://rybbit.com), one of the five. Every claim about the other four comes from that project's own README or the vendor's own documentation and pricing pages, linked inline and checked in September 2026.
+Disclosure: we build [Rybbit](https://rybbit.com), one of the five. Every claim about the other four comes from that project's own README or the vendor's own documentation and pricing pages, linked inline and checked in September 2026 (Coupler.io's plans and pricing rechecked in December 2026).
 
 ## Quick comparison
 
@@ -18,7 +18,7 @@ Disclosure: we build [Rybbit](https://rybbit.com), one of the five. Every claim 
 | [mcp-gsc](#mcp-gsc) | Self-run, open source (MIT) | Google Cloud project, OAuth client or service account, local config | URL Inspection, sitemaps | None | Free |
 | [suganthan-gsc-mcp](#suganthan-gsc-mcp) | Self-run, open source (Apache 2.0) | Google Cloud OAuth client, then a setup wizard | URL Inspection, sitemaps, Indexing API submissions | None | Free |
 | [Windsor.ai](#windsorai) | Hosted connector | Windsor account, Search Console connection, connector with OAuth | Sitemap status; computed fields such as branded vs non-branded | 350+ sources, including GA4 and Google Ads | Free plan (1 source, 30 days of history); Basic $23/mo |
-| [Coupler.io](#couplerio) | Hosted connector | Coupler account, a Search Console data flow, connector with a token | URL Inspection and index coverage data | 400+ sources | Free plan (100 rows per run); Starter $32/mo |
+| [Coupler.io](#couplerio) | Hosted connector | Coupler account, a Search Console data flow, connector with a token | URL Inspection and index coverage data | 400+ sources | AI access listed on paid plans; Starter $32/mo (Dec 2026) |
 | [Rybbit](#rybbit) | Web analytics with a hosted MCP server | Connect Search Console in site settings, add one URL to your client | None | Rybbit's own analytics: sessions, goals, funnels, errors | From $19/mo, 7-day trial |
 
 ## What a Google Search Console MCP server can answer
@@ -75,11 +75,11 @@ Setup starts in Google Cloud: create a project, enable the Search Console API, t
 
 [Coupler.io](https://www.coupler.io/mcp/google-search-console) syncs 400+ sources into spreadsheets, BI tools and AI clients, and its MCP sits on top of those syncs. You build a data flow from Search Console with an AI tool as the destination, then connect Claude, ChatGPT, Cursor, Gemini, Copilot or Perplexity, authenticated with a personal access token. Coupler's [post on its MCP endpoint](https://blog.coupler.io/custom-mcp-server/) says the endpoint exposes your data flow and that you "automate data refresh on a schedule", so the assistant queries the data your flow last pulled rather than asking Google on demand. The Search Console MCP page lists search performance, performance by search appearance, Discover and Google News data, URL Inspection data and page-indexing coverage.
 
-Coupler's pages disagree on the plan you need. The Search Console MCP page says "at least the Professional plan"; the [Claude integration page](https://www.coupler.io/claude-integrations) says any active plan, "starting from free-forever"; and the [pricing page](https://www.coupler.io/pricing) has no Professional tier. It lists Free (1 account, manual refresh, 100 rows per run), Starter at $32/month or $24/month billed annually (daily refresh, 5,000 rows per run), Active at $132/month and Pro at $259/month (hourly refresh). New accounts get 7 days of full access.
+Coupler's pages disagree on the plan you need. The Search Console MCP page says "at least the Professional plan"; the [Claude integration page](https://www.coupler.io/claude-integrations) says every paid plan, starting with Starter; and the [pricing page](https://www.coupler.io/pricing) has no Professional tier. It lists Free (1 account, manual refresh, 100 rows per run), Starter at $32/month or $24/month billed annually (daily refresh, 5,000 rows per run), Active at $132/month and Pro at $259/month (hourly refresh). New accounts get 7 days of full access.
 
 - **Pros:** no Google Cloud setup; URL Inspection and index coverage data; many other sources
 - **Cons:** scheduled snapshots, not live queries; row caps on Free and Starter; conflicting plan requirements
-- **Price (as of September 2026):** free plan; Starter $32/month ($24/month billed annually). Source: [coupler.io/pricing](https://www.coupler.io/pricing)
+- **Price (as of December 2026):** Starter $32/month ($24/month billed annually); there's a free plan, but Coupler lists its Claude integration on paid plans only. Source: [coupler.io/pricing](https://www.coupler.io/pricing)
 
 ### Rybbit
 

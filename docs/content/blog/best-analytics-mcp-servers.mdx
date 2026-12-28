@@ -9,7 +9,7 @@ author: Rybbit Team
 
 An analytics MCP server connects an AI assistant (Claude, ChatGPT, Cursor, Codex and others) to your analytics through the Model Context Protocol. You ask "which pages lost the most traffic last week?" and the assistant calls the vendor's tools instead of you exporting a CSV. Most major analytics vendors now ship one, and they differ more than the name suggests. PostHog, Amplitude, Mixpanel, Contentsquare and Rybbit run hosted servers you connect with a URL and a login. Google Analytics and Microsoft Clarity ship local servers you install yourself, and both are read-only. Matomo's runs inside your own Matomo. Google Search Console has no official server, and Plausible's docs point to one built by Sentry.
 
-Disclosure: we build [Rybbit](/features/web-analytics), which has its own MCP server and is listed first. Every claim about the other servers comes from that vendor's own documentation or pricing pages (for the two community projects, their GitHub READMEs), linked inline and checked in September 2026. Tool counts are what each vendor's docs listed on the day we checked, and they change often.
+Disclosure: we build [Rybbit](/features/web-analytics), which has its own MCP server and is listed first. Every claim about the other servers comes from that vendor's own documentation or pricing pages (for the two community projects, their GitHub READMEs), linked inline and checked in September 2026 (Coupler.io, added later, in December 2026). Tool counts are what each vendor's docs listed on the day we checked, and they change often.
 
 ## Analytics MCP servers compared
 
@@ -25,6 +25,7 @@ Disclosure: we build [Rybbit](/features/web-analytics), which has its own MCP se
 | [Contentsquare (Hotjar)](#contentsquare-hotjar-mcp-server) | Hosted | OAuth | Read only for now | Funnel, journey and impact analysis | All plans; Free has 300 tool calls/mo |
 | [Matomo](#matomo-mcp-server) | Inside your Matomo | `token_auth` or OAuth 2.0 | Read; write if an admin allows it | Runs on your own infrastructure | Included in Cloud; GPL plugin on-premise |
 | [Plausible](#plausible-mcp-server) | Sentry-built: hosted or local | Stats API key | Read only (4 tools) | Period-over-period comparisons | Business plan (Stats API) |
+| [Coupler.io](#couplerio-mcp-server) | Hosted | OAuth; bearer token for custom clients | Data is read only; can edit Coupler.io data flows (24 tools) | GA4 and Search Console next to ad, CRM and revenue data | Paid plans, from $32/mo ($24/mo billed annually) |
 
 ## Rybbit MCP server
 
@@ -132,12 +133,25 @@ The server needs a Stats API key, and per the [Stats API docs](https://plausible
 
 **Setup:** hosted and local configs are in the [getsentry/plausible-mcp README](https://github.com/getsentry/plausible-mcp).
 
+## Coupler.io MCP server
+
+Coupler.io is a data integration tool, so it doesn't track visitors itself. It copies data from other apps on a schedule, and its [MCP server](https://docs.coupler.io/ai/your-ai-tool/mcp) lets an assistant query those copies. That suits questions that cross tools, such as GA4 sessions and Search Console clicks next to ad spend, CRM deals and revenue.
+
+The server is hosted at `https://mcp.coupler.io/mcp`. [Claude](https://docs.coupler.io/destinations/categories/ai/claude) and Cursor sign in with OAuth, and other clients can use a [custom MCP destination](https://docs.coupler.io/destinations/categories/ai/custom_mcp) with a bearer token. Its docs list 24 tools. `get-data` runs SQL against a data set, and others create data flows, change their schedules and trigger runs. Imported rows are read-only, but the docs note that the AI "can change your configuration."
+
+Answers are only as fresh as the last data flow run. The [pricing page](https://www.coupler.io/pricing) lists daily refresh on Starter and Active, hourly on Pro and every 15 minutes on Custom. An assistant also sees only the data flows that have it set as a destination, and each AI tool you connect counts toward the plan's destination limit.
+
+Starter costs $32/month, or $24/month billed annually, with 3 accounts, 1 destination and 5,000 rows per run (December 2026). Coupler's pages disagree on the plan you need: the [Claude integration page](https://www.coupler.io/claude-integrations) says every paid plan, while the [MCP page](https://www.coupler.io/mcp) says "at least the Professional plan," a name the pricing page doesn't use. Check with them before you buy.
+
+**Setup:** build a data flow with your AI tool as the destination, then connect the client using the [Coupler.io MCP docs](https://docs.coupler.io/ai/your-ai-tool/mcp).
+
 ## How to choose an analytics MCP server
 
 Most teams use the server that comes with the analytics tool they already have; few switch vendors for an MCP server. If you're choosing both, or connecting more than one tool, these are the differences that matter:
 
 - **Product-analytics depth:** PostHog, Amplitude and Mixpanel have the deepest servers, with funnels, retention, cohorts, experiments, feature flags and replay tools, and write access to match. PostHog covers the most products; Amplitude and Mixpanel add tracking-plan and Lexicon cleanup that data teams will use.
 - **Web analytics and search:** For traffic, sources, pages and conversions, look at Rybbit, GA4, Matomo or Plausible. Rybbit has dedicated Search Console tools, and GA4's server reaches Search Console metrics if the property is linked. GA4's is reporting only; Rybbit's also manages goals, funnels and sites.
+- **Data from several tools:** Coupler.io puts GA4 and Search Console next to ad, CRM and revenue data, as long as scheduled copies are fresh enough for you.
 - **Least setup:** Hosted servers with OAuth (Rybbit, PostHog, Amplitude, Mixpanel, Contentsquare) connect with a URL and a browser login. GA4 needs a Google Cloud project, two APIs, `gcloud` credentials and Python; Clarity needs Node.js and a token.
 - **Privacy and data control:** Self-hosting keeps the analytics side on your infrastructure, and Rybbit and Matomo both serve their MCP endpoint from your own server when self-hosted. Whatever you pick, query results go to your AI provider.
 - **Guardrails:** GA4, Clarity, Contentsquare and the Plausible server can't change anything. For the rest, restrict the agent with PostHog's read-only mode, Rybbit's scoped keys, Amplitude's role actions or Matomo's API access setting.
@@ -155,7 +169,7 @@ It can be, with the care you'd give any API key. Give each integration its own r
 Yes. Whatever a tool returns goes to the model provider behind your AI client. Mixpanel's docs say so directly, and Amplitude's docs note that "The AI service you're using (for example, Claude or Gemini) processes your Amplitude data." The servers differ in what they do with it themselves: PostHog says its server "does not store your analytics data," Contentsquare says it is "not training any third-party models with data accessed through the MCP server," and Rybbit's server contains no AI model and returns data only to the client you connect. Mixpanel's MCP server isn't covered by its HIPAA BAA, so check compliance scope before connecting regulated data.
 
 **How much do analytics MCP servers cost?**
-Usually nothing beyond the analytics plan. Google Analytics, Clarity and the community Search Console server are free but self-run; PostHog's server is free to connect (some AI-powered tools bill as PostHog AI spend); Amplitude and Mixpanel include theirs on their Free plans. The exceptions: Contentsquare meters tool calls by plan, and the Sentry-built Plausible server needs Plausible's Business plan. Your AI client's subscription is a separate cost.
+Usually nothing beyond the analytics plan. Google Analytics, Clarity and the community Search Console server are free but self-run; PostHog's server is free to connect (some AI-powered tools bill as PostHog AI spend); Amplitude and Mixpanel include theirs on their Free plans. The exceptions: Contentsquare meters tool calls by plan, the Sentry-built Plausible server needs Plausible's Business plan, and Coupler.io lists its Claude integration on paid plans only. Your AI client's subscription is a separate cost.
 
 Rybbit's server comes with Cloud plans from $19/month, or at no cost when self-hosted.
 
