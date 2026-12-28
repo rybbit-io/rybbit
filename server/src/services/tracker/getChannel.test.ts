@@ -158,3 +158,13 @@ describe("getChannel - self-referrals", () => {
     expect(getChannel("https://blog.example.org/a", "", "app.example.org")).toBe("Referral");
   });
 });
+
+describe("getChannel - mixed-case app IDs", () => {
+  it("matches app IDs whose published form has capitals", () => {
+    expect(getChannel("", "utm_source=com.google.Gmail")).toBe("Email");
+    expect(getChannel("", "utm_source=com.yahoo.Aerogram")).toBe("Email");
+    expect(getChannel("", "utm_source=com.superhuman.Superhuman")).toBe("Email");
+    expect(getChannel("", "utm_source=org.kman.AquaMail")).toBe("Email");
+    expect(getChannel("", "utm_source=ph.telegra.Telegraph")).toBe("Organic Social");
+  });
+});
