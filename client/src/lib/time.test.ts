@@ -132,11 +132,11 @@ describe("shiftTimeBackward / shiftTimeForward", () => {
     });
   });
 
-  it("range: shifts by the range length", () => {
+  it("range: shifts by the range length, both ends included", () => {
     expect(shiftTimeBackward({ mode: "range", startDate: "2024-03-08", endDate: "2024-03-14" }, ZONE)).toEqual({
       mode: "range",
-      startDate: "2024-03-02",
-      endDate: "2024-03-08",
+      startDate: "2024-03-01",
+      endDate: "2024-03-07",
     });
     expect(
       shiftTimeForward(
@@ -144,7 +144,14 @@ describe("shiftTimeBackward / shiftTimeForward", () => {
         ZONE,
         dt("2024-03-20T00:00:00")
       )
-    ).toEqual({ mode: "range", startDate: "2024-03-07", endDate: "2024-03-13" });
+    ).toEqual({ mode: "range", startDate: "2024-03-08", endDate: "2024-03-14" });
+  });
+
+  it("range: two days step to the two days next to them", () => {
+    const range: Time = { mode: "range", startDate: "2024-03-13", endDate: "2024-03-14" };
+    const back = shiftTimeBackward(range, ZONE);
+    expect(back).toEqual({ mode: "range", startDate: "2024-03-11", endDate: "2024-03-12" });
+    expect(shiftTimeForward(back!, ZONE, dt("2024-03-20T00:00:00"))).toEqual(range);
   });
 
   it("range: forward is blocked when the whole range would be in the future", () => {
