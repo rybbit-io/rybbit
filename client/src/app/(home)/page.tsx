@@ -234,9 +234,12 @@ export default function Home() {
     </div>
   );
 
+  const addSite = <AddSite disabled={!canAddSites} disabledReason={cantAddSitesReason} />;
+
+  // On phones the row wraps: search and Add Site stay together on the first line, the other filters go below.
   const filterBar = hasSites ? (
-    <div className="flex gap-2 mb-4">
-      <div className="relative flex-1">
+    <div className="flex flex-wrap gap-2 mb-4 md:flex-nowrap">
+      <div className="relative min-w-40 flex-1">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-neutral-500" />
         <Input
           placeholder={t("Filter by name...")}
@@ -245,6 +248,7 @@ export default function Home() {
           className="pl-9"
         />
       </div>
+      {!isDesktop && addSite}
       {!isDesktop && renderTeamSelector("default")}
       {allTags.length > 0 && (
         <div className="w-[200px]">
@@ -269,9 +273,7 @@ export default function Home() {
           {selecting ? t("Done") : t("Select")}
         </Button>
       )}
-      <div className="hidden md:block">
-        <AddSite disabled={!canAddSites} disabledReason={cantAddSitesReason} />
-      </div>
+      {isDesktop && addSite}
     </div>
   ) : null;
 

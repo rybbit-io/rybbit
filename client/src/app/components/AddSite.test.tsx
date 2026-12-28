@@ -110,6 +110,15 @@ describe("AddSite", () => {
     expect(mocks.push).not.toHaveBeenCalled();
   });
 
+  it("caps the dialog at the viewport height and lets it scroll", () => {
+    openDialogAndType("example.com");
+
+    // jsdom does no layout: these classes are what keeps the dialog on screen.
+    const { classList } = screen.getByRole("dialog");
+    expect(classList.contains("max-h-[calc(100dvh-2rem)]")).toBe(true);
+    expect(classList.contains("overflow-y-auto")).toBe(true);
+  });
+
   it("keeps Add disabled until there is a domain, so an empty Enter does nothing", () => {
     openDialogAndType("");
 
