@@ -151,6 +151,19 @@ describe("umami rows", () => {
     });
   });
 
+  it("passes visit_id through when the file has it", async () => {
+    await runImport("session_id,visit_id,created_at\nsess-1,visit-1,2024-03-15 10:00:00\n");
+
+    expect(events()[0]).toMatchObject({ session_id: "sess-1", visit_id: "visit-1" });
+  });
+
+  it("sends no visit_id key for a file without that column", async () => {
+    await runImport(UMAMI_HEADER + UMAMI_ROW);
+
+    // The request body is JSON, which leaves undefined out; the server accepts a missing key but not null.
+    expect(JSON.parse(JSON.stringify(events()[0]))).not.toHaveProperty("visit_id");
+  });
+
   it("ignores columns it does not know about", async () => {
     await runImport("created_at,session_id,internal_id,tenant\n2024-03-15 10:00:00,sess-1,99,acme\n");
 

@@ -80,6 +80,7 @@ Self-hosted users have no concurrent import restrictions.
 1. Navigate to Settings → Data
 2. Export your data as CSV
 3. Ensure the export includes all required fields
+4. Keep the `visit_id` column. Rybbit counts each `visit_id` as a session and each `session_id` as a user (or `distinct_id`, if you call `umami.identify()`). Without `visit_id`, all visits by one `session_id` are imported as a single session
 
 **Simple Analytics:**
 1. Go to your site settings
@@ -195,6 +196,12 @@ Each import shows three key metrics:
 - Upgrade to Pro plan for 60-month history (vs 24-month on Standard)
 - For self-hosted, no action needed - all dates are allowed
 - Filter your CSV export to only include recent data
+
+### Umami Import Shows Too Few Users or Sessions
+
+**Cause:** The file has no `visit_id` column, or it was imported before Rybbit read that column and counted users from `session_id`.
+
+**Solution:** Delete the import, then import a file that includes `visit_id`. Importing it again without deleting adds a second copy with its own users and sessions.
 
 ### High Invalid Event Count
 

@@ -5,6 +5,7 @@ import { ImportPlatform } from "@/types/import";
 
 interface UmamiEvent {
   session_id: string;
+  visit_id?: string;
   hostname: string;
   browser: string;
   os: string;
@@ -179,6 +180,7 @@ export class CsvParser {
     if (this.platform === "umami") {
       const umamiEvent: UmamiEvent = {
         session_id: rawEvent.session_id,
+        visit_id: rawEvent.visit_id,
         hostname: rawEvent.hostname,
         browser: rawEvent.browser,
         os: rawEvent.os,

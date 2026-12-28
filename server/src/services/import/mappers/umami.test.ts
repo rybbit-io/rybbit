@@ -4,6 +4,7 @@ import { UmamiImportMapper } from "./umami.js";
 // Valid RFC4122 v4 UUID (variant nibble 8) — zod v3's .uuid() is lax, but
 // stricter validators must still accept the happy-path fixtures.
 const TEST_SESSION_ID = "9e3779b1-3c6e-4362-8a4f-81b88c81f013";
+const TEST_VISIT_ID = "3f2b8c14-7d5a-4e0b-9c61-5a7d20e4b9f2";
 
 function makeEvent(overrides: Record<string, string> = {}) {
   return {
@@ -83,6 +84,62 @@ describe("UmamiImportMapper", () => {
       const result = UmamiImportMapper.transform(events, 1, "import-1");
       expect(result).toHaveLength(1);
       expect(result[0].event_name).toBe("");
+    });
+
+    describe("visitors and visits", () => {
+      const visitor = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+      const visit = (n: number) => `00000000-0000-4000-9000-00000000000${n}`;
+      const row = (session_id: string, visit_id: string, created_at: string) =>
+        makeEvent({ session_id, visit_id, created_at, distinct_id: "" });
+
+      // Umami's session_id is the visitor and its visit_id is one visit.
+      it("keeps visitors and visits apart on a site that never calls umami.identify()", () => {
+        const result = UmamiImportMapper.transform(
+          [
+            row(visitor(1), visit(1), "2024-06-01 10:00:00"),
+            row(visitor(1), visit(2), "2024-06-08 10:00:00"),
+            row(visitor(1), visit(3), "2024-06-15 10:00:00"),
+            row(visitor(2), visit(4), "2024-06-02 10:00:00"),
+            row(visitor(2), visit(4), "2024-06-02 10:01:00"),
+            row(visitor(3), visit(5), "2024-06-03 10:00:00"),
+          ],
+          1,
+          "i"
+        );
+
+        expect(result.map(event => [event.user_id, event.session_id])).toEqual([
+          [visitor(1), visit(1)],
+          [visitor(1), visit(2)],
+          [visitor(1), visit(3)],
+          [visitor(2), visit(4)],
+          [visitor(2), visit(4)],
+          [visitor(3), visit(5)],
+        ]);
+      });
+
+      it("uses the distinct_id as the user when the site identified the visitor", () => {
+        const [event] = UmamiImportMapper.transform(
+          [makeEvent({ visit_id: TEST_VISIT_ID, distinct_id: "visitor-1" })],
+          1,
+          "i"
+        );
+        expect(event.user_id).toBe("visitor-1");
+        expect(event.session_id).toBe(TEST_VISIT_ID);
+      });
+
+      it("still counts visitors in a file without a visit_id column", () => {
+        const [event] = UmamiImportMapper.transform([makeEvent({ distinct_id: "" })], 1, "i");
+        expect(event.user_id).toBe(TEST_SESSION_ID);
+        expect(event.session_id).toBe(TEST_SESSION_ID);
+      });
+
+      it("falls back to the session_id instead of dropping a row with an unusable visit_id", () => {
+        // ClickHouse fills a UUID column that was never written with the nil UUID, so it is not a visit.
+        for (const visit_id of ["", "not-a-uuid", "00000000-0000-0000-0000-000000000000"]) {
+          const result = UmamiImportMapper.transform([makeEvent({ visit_id })], 1, "i");
+          expect(result.map(event => event.session_id)).toEqual([TEST_SESSION_ID]);
+        }
+      });
     });
 
     describe("browser/os/device normalization", () => {
@@ -295,6 +352,22 @@ describe("UmamiImportMapper", () => {
         const result = UmamiImportMapper.transform([makeEvent({ screen: "1920*1080" })], 1, "i");
         expect(result).toHaveLength(0);
       });
+    });
+  });
+
+  // A batch that fails this schema is rejected whole with a 400.
+  describe("umamiEventKeyOnlySchema", () => {
+    it("accepts rows with or without visit_id and keeps the value", () => {
+      const withVisit = UmamiImportMapper.umamiEventKeyOnlySchema.parse(makeEvent({ visit_id: TEST_VISIT_ID }));
+      expect(withVisit.visit_id).toBe(TEST_VISIT_ID);
+      expect(UmamiImportMapper.umamiEventKeyOnlySchema.safeParse(makeEvent()).success).toBe(true);
+    });
+
+    it("still requires every other column", () => {
+      for (const key of Object.keys(makeEvent())) {
+        const { [key]: _, ...row } = makeEvent() as Record<string, string>;
+        expect(UmamiImportMapper.umamiEventKeyOnlySchema.safeParse(row).success).toBe(false);
+      }
     });
   });
 });

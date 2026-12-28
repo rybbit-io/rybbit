@@ -5,6 +5,9 @@ import { RybbitEvent } from "./rybbit.js";
 import { z } from "zod";
 import { deriveKeyOnlySchema } from "./utils.js";
 
+// What ClickHouse stores in a UUID column that was never written.
+const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+
 export type UmamiEvent = z.input<typeof UmamiImportMapper.umamiEventKeyOnlySchema>;
 
 export class UmamiImportMapper {
@@ -70,7 +73,16 @@ export class UmamiImportMapper {
     });
 
   private static readonly umamiEventSchema = z.object({
+    // Umami's session_id is the visitor; its visit_id is one visit, which is what
+    // Rybbit calls a session. Hand-written exports may lack visit_id, so a missing
+    // or unusable one falls back to session_id instead of dropping the row.
     session_id: z.string().uuid(),
+    visit_id: z
+      .string()
+      .uuid()
+      .refine(id => id !== NIL_UUID)
+      .optional()
+      .catch(undefined),
 
     hostname: z.string().max(253),
     browser: UmamiImportMapper.browserSchema,
@@ -114,7 +126,9 @@ export class UmamiImportMapper {
       .refine(isClickHouseDateTime),
   });
 
-  static readonly umamiEventKeyOnlySchema = deriveKeyOnlySchema(UmamiImportMapper.umamiEventSchema);
+  static readonly umamiEventKeyOnlySchema = deriveKeyOnlySchema(UmamiImportMapper.umamiEventSchema).partial({
+    visit_id: true,
+  });
 
   // Match case-insensitively like osMap does — raw umami exports vary in casing.
   private static deriveOsVersion(rawOs: string): string {
@@ -140,8 +154,9 @@ export class UmamiImportMapper {
       acc.push({
         site_id: site,
         timestamp: toClickHouseDateTime(data.created_at),
-        session_id: data.session_id,
-        user_id: data.distinct_id,
+        session_id: data.visit_id ?? data.session_id,
+        // distinct_id is only set when the site calls umami.identify().
+        user_id: data.distinct_id || data.session_id,
         hostname: data.hostname,
         pathname: data.url_path,
         querystring: data.url_query,
