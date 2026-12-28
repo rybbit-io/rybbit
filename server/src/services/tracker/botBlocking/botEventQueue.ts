@@ -1,5 +1,6 @@
 import { clickhouse } from "../../../db/clickhouse/clickhouse.js";
 import { toClickHouseDateTime } from "../../../db/clickhouse/dateTime.js";
+import { toWellFormedRows } from "../../../db/clickhouse/wellFormed.js";
 import { getLocation } from "../../../db/geolocation/geolocation.js";
 import { createServiceLogger } from "../../../lib/logger/logger.js";
 import { getDeviceType } from "../../../utils.js";
@@ -106,7 +107,7 @@ class BotEventQueue {
 
       await clickhouse.insert({
         table: this.table,
-        values: processedBotEvents,
+        values: toWellFormedRows(processedBotEvents),
         format: "JSONEachRow",
       });
     } catch (error) {

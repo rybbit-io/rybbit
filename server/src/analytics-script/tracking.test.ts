@@ -456,6 +456,20 @@ describe("Tracker", () => {
         );
       });
 
+      it("should not split an emoji when cutting a long error message", () => {
+        const errorConfig = { ...config, trackErrors: true };
+        const tracker = new Tracker(errorConfig);
+        const sendSpy = vi.spyOn(tracker, "sendTrackingData").mockResolvedValue();
+
+        const error = new Error("a".repeat(499) + "🚀 failed");
+        error.stack = "Error\n    at https://example.com/app.js:10:5";
+
+        tracker.trackError(error, { filename: "https://example.com/app.js", lineno: 10, colno: 5 });
+
+        const properties = JSON.parse(sendSpy.mock.calls[0][0].properties as string);
+        expect(properties.message).toBe("a".repeat(499));
+      });
+
       it("should filter out third-party errors by filename", () => {
         const errorConfig = { ...config, trackErrors: true };
         const tracker = new Tracker(errorConfig);
