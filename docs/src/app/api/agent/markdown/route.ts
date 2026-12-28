@@ -10,7 +10,7 @@ import { source } from "@/lib/source";
 
 export const runtime = "nodejs";
 
-const supportedLocales = new Set(["en", "de", "fr", "zh", "es", "pl", "it", "ko", "pt", "ja"]);
+const supportedLocales = new Set(["en", "de", "fr", "zh", "es", "pl", "cs", "it", "ko", "pt", "ja"]);
 
 function validConfiguredOrigin(value: string | undefined): string | undefined {
   if (!value) return undefined;

@@ -14,6 +14,7 @@ const { provider } = defineI18nUI(i18n, {
   fr: { displayName: 'Français' },
   es: { displayName: 'Español' },
   pl: { displayName: 'Polski' },
+  cs: { displayName: 'Čeština' },
   it: { displayName: 'Italiano' },
   ko: { displayName: '한국어' },
   pt: { displayName: 'Português' },
