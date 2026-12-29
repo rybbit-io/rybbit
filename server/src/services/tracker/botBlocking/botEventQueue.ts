@@ -2,6 +2,7 @@ import { clickhouse } from "../../../db/clickhouse/clickhouse.js";
 import { toClickHouseDateTime } from "../../../db/clickhouse/dateTime.js";
 import { toWellFormedRows } from "../../../db/clickhouse/wellFormed.js";
 import { getLocation } from "../../../db/geolocation/geolocation.js";
+import { EVENT_FLUSH_INTERVAL_MS } from "../../../lib/const.js";
 import { createServiceLogger } from "../../../lib/logger/logger.js";
 import { getDeviceType } from "../../../utils.js";
 import { clearSelfReferrer, type TotalTrackingPayload } from "../utils.js";
@@ -13,12 +14,10 @@ type BotEventPayload = TotalTrackingPayload &
   };
 
 const BOT_EVENT_BATCH_SIZE = 5000;
-const BOT_EVENT_FLUSH_INTERVAL_MS = 1000;
 
 class BotEventQueue {
   private queue: BotEventPayload[] = [];
   private batchSize = BOT_EVENT_BATCH_SIZE;
-  private interval = BOT_EVENT_FLUSH_INTERVAL_MS;
   private processing = false;
   private table: string;
   private logger: ReturnType<typeof createServiceLogger>;
@@ -26,7 +25,7 @@ class BotEventQueue {
   constructor(table: string, loggerName: string) {
     this.table = table;
     this.logger = createServiceLogger(loggerName);
-    setInterval(() => this.processQueue(), this.interval);
+    setInterval(() => this.processQueue(), EVENT_FLUSH_INTERVAL_MS);
   }
 
   async add(botEvent: BotEventPayload) {

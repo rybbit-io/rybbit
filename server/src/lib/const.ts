@@ -9,6 +9,11 @@ export const LITE_DASHBOARD = process.env.LITE_DASHBOARD === "true";
 export const SECRET = process.env.BETTER_AUTH_SECRET;
 export const MAPBOX_TOKEN = process.env.MAPBOX_TOKEN;
 
+// Node turns out-of-range timer delays into 1 ms, which would increase write load.
+const flushInterval = Number(process.env.EVENT_FLUSH_INTERVAL_MS);
+export const EVENT_FLUSH_INTERVAL_MS =
+  Number.isInteger(flushInterval) && flushInterval > 0 && flushInterval <= 2_147_483_647 ? flushInterval : 1000;
+
 // Trial constants (commented out as we're replacing with free tier)
 // export const TRIAL_DURATION_DAYS = 14;
 // export const TRIAL_EVENT_LIMIT = 100000;

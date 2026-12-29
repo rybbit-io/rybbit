@@ -107,6 +107,7 @@ HOST_CLIENT_PORT="127.0.0.1:3002:3002"
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `CLUSTER_WORKERS` | `4` | Number of backend worker processes. `0` runs a single process. |
+| `EVENT_FLUSH_INTERVAL_MS` | `1000` | Milliseconds between ClickHouse inserts for pageviews, bot events and bot observations. On low-traffic sites, try `10000` to batch more events per write. Each worker flushes up to 5,000 rows per queue per interval. Longer intervals delay reporting and leave more events in memory until the next flush. |
 | `DASHBOARD_CACHE_TTL_SECONDS` | `30` | How long dashboard query results are cached in Redis, in seconds. The maximum is 30; `0` disables the cache. Added in 2.10. |
 | `CLICKHOUSE_QUERY_PASSWORD` | `CLICKHOUSE_PASSWORD` | Password for the read-only `rybbit_query` ClickHouse user the backend creates for custom SQL queries, such as the MCP `run_query` tool. |
 | `DISABLE_TELEMETRY` | unset | Set to `true` to turn off [anonymous usage telemetry](/docs/managing-your-installation#anonymous-usage-telemetry). |
