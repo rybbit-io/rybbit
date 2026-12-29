@@ -12,12 +12,10 @@ import { ScrollArea } from "../../../../components/ui/scroll-area";
 import { Input } from "../../../../components/ui/input";
 import { cn, formatter } from "../../../../lib/utils";
 
-export function ReplayList({ onSelect }: { onSelect?: () => void }) {
+export function ReplayList({ onSelect }: { onSelect: (id: string | null) => void }) {
   const t = useExtracted();
-  const { sessionId, setSessionId, minDuration, setMinDuration } = useReplayStore(
+  const { minDuration, setMinDuration } = useReplayStore(
     useShallow(s => ({
-      sessionId: s.sessionId,
-      setSessionId: s.setSessionId,
       minDuration: s.minDuration,
       setMinDuration: s.setMinDuration,
     }))
@@ -39,14 +37,6 @@ export function ReplayList({ onSelect }: { onSelect?: () => void }) {
   }, [data]);
 
   const totalCount = data?.pages[0]?.totalCount;
-
-  // The selected session lives in a global store, so it can belong to another
-  // site or a replay this list doesn't contain; fall back to the first replay.
-  useEffect(() => {
-    if (flattenedData.length > 0 && !flattenedData.some(replay => replay.session_id === sessionId)) {
-      setSessionId(flattenedData[0].session_id);
-    }
-  }, [flattenedData, sessionId, setSessionId]);
 
   useEffect(() => {
     if (entry?.isIntersecting && hasNextPage && !isFetchingNextPage && !isLoading) {
@@ -97,7 +87,6 @@ export function ReplayList({ onSelect }: { onSelect?: () => void }) {
       <div className="rounded-lg border border-neutral-100 dark:border-neutral-800 bg-white dark:bg-neutral-900 flex flex-col flex-1 min-h-0 overflow-hidden">
         {/* [&>div]:!block forces Radix's display:table viewport wrapper to block so card truncate is bounded */}
         <ScrollArea className="h-full" viewportClassName="[&>div]:!block">
-
           {isLoading ? (
             Array.from({ length: 20 }).map((_, index) => <ReplayCardSkeleton key={`loading-${index}`} />)
           ) : flattenedData.length === 0 ? (

@@ -44,7 +44,7 @@ import { useOrgPermissions } from "@/hooks/usePermissions";
 import { authClient } from "@/lib/auth";
 import { IS_CLOUD } from "@/lib/const";
 import { getDashboardTimeForRange, setStoredDashboardDefaultTimeRange } from "@/lib/defaultTimeRange";
-import { getSiteRouteContext } from "@/lib/siteRoute";
+import { getSiteRouteContext, getSiteSwitchSearch } from "@/lib/siteRoute";
 import { useStore, useTimezone } from "@/lib/store";
 import { useStripeSubscription } from "@/lib/subscription/useStripeSubscription";
 import { getActiveSiteId, getSwitchSitePath, hasDateSelector } from "./routes";
@@ -169,7 +169,10 @@ export function usePaletteCommands(entityCommands: PaletteCommand[]): {
       keywords: orgSite.domain,
       icon: <Favicon domain={orgSite.domain} className="h-4 w-4 rounded-sm" />,
       // Like the site selector: same section, same time and filters.
-      run: () => go(getSwitchSitePath(pathname, orgSite.siteId), siteId !== null),
+      run: () => {
+        const search = siteId !== null ? getSiteSwitchSearch(window.location.search) : "";
+        go(getSwitchSitePath(pathname, orgSite.siteId) + search);
+      },
     }));
 
   const dateKeyword = t("Date range");
