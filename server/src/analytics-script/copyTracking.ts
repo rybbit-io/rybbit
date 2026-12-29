@@ -4,13 +4,15 @@ import { truncateText } from "./utils.js";
 
 export class CopyTrackingManager {
   private tracker: Tracker;
+  private boundHandleCopy: () => void;
 
   constructor(tracker: Tracker) {
     this.tracker = tracker;
+    this.boundHandleCopy = this.handleCopy.bind(this);
   }
 
   initialize(): void {
-    document.addEventListener("copy", this.handleCopy.bind(this));
+    document.addEventListener("copy", this.boundHandleCopy);
   }
 
   private handleCopy(): void {
@@ -40,6 +42,6 @@ export class CopyTrackingManager {
   }
 
   cleanup(): void {
-    document.removeEventListener("copy", this.handleCopy.bind(this));
+    document.removeEventListener("copy", this.boundHandleCopy);
   }
 }
