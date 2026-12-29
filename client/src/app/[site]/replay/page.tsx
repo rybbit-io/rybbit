@@ -3,7 +3,8 @@
 import { useMeasure, useMediaQuery } from "@uidotdev/usehooks";
 import { Video } from "lucide-react";
 import { useExtracted } from "next-intl";
-import { useState } from "react";
+import { useQueryState } from "nuqs";
+import { useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useGetSessionReplays } from "../../../api/analytics/hooks/sessionReplay/useGetSessionReplays";
 import { DisabledOverlay } from "../../../components/DisabledOverlay";
@@ -25,20 +26,33 @@ export default function SessionReplayPage() {
   const appEnv = useAppEnv();
   if (appEnv === "demo") return null;
 
-  const { minDuration, sessionId } = useReplayStore(
-    useShallow(s => ({ minDuration: s.minDuration, sessionId: s.sessionId }))
+  const [replayId, setReplayId] = useQueryState("replayId", {
+    parse: value => (/^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : null),
+  });
+  const { minDuration, sessionId, setSessionId } = useReplayStore(
+    useShallow(s => ({ minDuration: s.minDuration, sessionId: s.sessionId, setSessionId: s.setSessionId }))
   );
 
   const { data, isLoading, error } = useGetSessionReplays({ minDuration });
+  // An explicit link can point past the first page or outside the current filters.
+  // Only fall back to the first row when browsing without a link.
+  const selectedId =
+    replayId ??
+    (data?.pages.some(page => page.data?.some(row => row.session_id === sessionId))
+      ? sessionId
+      : data?.pages[0]?.data?.[0]?.session_id);
+  useEffect(() => {
+    if (selectedId && selectedId !== sessionId) setSessionId(selectedId);
+  }, [selectedId, sessionId, setSessionId]);
+
   // The list stays mounted even when empty: it holds the Min duration input, and
   // a site whose recordings are all shorter than the default would otherwise
   // have no way to lower it. Errors are shown by the list itself.
-  const hasNoReplays = !isLoading && !error && !data?.pages[0].data?.length;
+  const hasNoReplays = !isLoading && !error && !selectedId;
 
   // On narrow screens the player can't sit beside the list, so selecting a
   // replay opens the fullscreen drawer (player + timeline) instead.
   const isCompact = useMediaQuery("(max-width: 767px)");
-  const [mobileOpen, setMobileOpen] = useState(false);
 
   const [playerRef, { width: playerWidth, height: playerHeight }] = useMeasure();
 
@@ -54,7 +68,7 @@ export default function SessionReplayPage() {
         <div className="flex gap-3 flex-1 min-h-0">
           {/* List */}
           <div className="w-full md:w-[200px] lg:w-[210px] shrink-0 min-h-0">
-            <ReplayList onSelect={isCompact ? () => setMobileOpen(true) : undefined} />
+            <ReplayList onSelect={setReplayId} />
           </div>
 
           {hasNoReplays ? (
@@ -65,7 +79,7 @@ export default function SessionReplayPage() {
                 description={t("Replays will appear here once session replay is enabled.")}
               />
             </div>
-          ) : (
+          ) : selectedId === sessionId ? (
             <>
               {/* Player */}
               <div ref={playerRef} className="hidden md:block flex-1 min-w-0 overflow-hidden">
@@ -77,10 +91,18 @@ export default function SessionReplayPage() {
                 <ReplayBreadcrumbs />
               </div>
             </>
-          )}
+          ) : null}
         </div>
 
-        {isCompact && <ReplayDrawer sessionId={sessionId} open={mobileOpen} onOpenChange={setMobileOpen} />}
+        {isCompact && (
+          <ReplayDrawer
+            sessionId={sessionId}
+            open={replayId === sessionId}
+            onOpenChange={open => {
+              if (!open) void setReplayId(null);
+            }}
+          />
+        )}
       </div>
     </DisabledOverlay>
   );

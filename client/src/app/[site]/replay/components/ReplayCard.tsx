@@ -27,7 +27,6 @@ import {
 import { Button } from "../../../../components/ui/button";
 import { Skeleton } from "../../../../components/ui/skeleton";
 import { cn, formatter, getUserDisplayName } from "../../../../lib/utils";
-import { useShallow } from "zustand/react/shallow";
 import { useReplayStore } from "@/components/replay/replayStore";
 
 interface SessionReplayListItem {
@@ -62,27 +61,26 @@ function cleanUrl(url: string) {
   return url.replace(/^https?:\/\//, "").replace(/^www\./, "") || "/";
 }
 
-export function ReplayCard({ replay, onSelect }: { replay: SessionReplayListItem; onSelect?: () => void }) {
+export function ReplayCard({
+  replay,
+  onSelect,
+}: {
+  replay: SessionReplayListItem;
+  onSelect: (id: string | null) => void;
+}) {
   const t = useExtracted();
   const { formatRelative } = useDateTimeFormat();
-  const { sessionId, setSessionId } = useReplayStore(
-    useShallow(s => ({
-      sessionId: s.sessionId,
-      setSessionId: s.setSessionId,
-    }))
-  );
+  const isSelected = useReplayStore(s => s.sessionId === replay.session_id);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const deleteSessionReplay = useDeleteSessionReplay();
   const canDelete = useCanOnSite("replay:delete");
   const startTime = DateTime.fromSQL(replay.start_time, { zone: "utc" }).setZone(getTimezone());
   const duration = replay.duration_ms ? Math.ceil(replay.duration_ms / 1000) : null;
-  const isSelected = sessionId === replay.session_id;
 
   const handleDelete = async () => {
     try {
-      // If this was the selected replay, ReplayList moves the selection once the
-      // refetched list no longer contains it, and the player re-initialises then.
       await deleteSessionReplay.mutateAsync({ sessionId: replay.session_id });
+      if (useReplayStore.getState().sessionId === replay.session_id) onSelect(null);
       setIsDialogOpen(false);
     } catch (error) {
       console.error("Failed to delete session replay:", error);
@@ -100,15 +98,11 @@ export function ReplayCard({ replay, onSelect }: { replay: SessionReplayListItem
         "focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-neutral-300 dark:focus-visible:ring-neutral-600",
         isSelected && "bg-neutral-100 dark:bg-neutral-800/70"
       )}
-      onClick={() => {
-        setSessionId(replay.session_id);
-        onSelect?.();
-      }}
+      onClick={() => onSelect(replay.session_id)}
       onKeyDown={e => {
-        if (e.key === "Enter" || e.key === " ") {
+        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
           e.preventDefault();
-          setSessionId(replay.session_id);
-          onSelect?.();
+          onSelect(replay.session_id);
         }
       }}
     >
