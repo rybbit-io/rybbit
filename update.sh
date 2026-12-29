@@ -3,6 +3,11 @@
 # Exit immediately if a command exits with a non-zero status.
 set -e
 
+if [[ $# -gt 1 || ( $# -eq 1 && $1 != --no-start ) ]]; then
+  echo "Usage: $0 [--no-start]" >&2
+  exit 1
+fi
+
 echo "Updating to the latest version..."
 
 # Stash any local changes
@@ -28,19 +33,22 @@ fi
 echo "Pulling latest Docker images..."
 docker compose pull
 
-# Rebuild and start containers
-echo "Rebuilding and starting updated services..."
-
-# Load environment variables
+# Use the same command for automatic and manual starts.
 source .env
-
-if [ "$USE_WEBSERVER" = "false" ]; then
-  # Start without the caddy service when using --no-webserver
-  docker compose up -d --force-recreate
-else
-  # Start all services including caddy
-  docker compose --profile with-webserver up -d --force-recreate
+start=(docker compose)
+if [ "$USE_WEBSERVER" != "false" ]; then
+  start+=(--profile with-webserver)
 fi
+start+=(up -d --force-recreate)
+
+if [[ $1 == --no-start ]]; then
+  echo "Update downloaded. Services remain stopped."
+  echo "When ready, run ${start[*]}"
+  exit 0
+fi
+
+echo "Rebuilding and starting updated services..."
+"${start[@]}"
 
 echo "Update complete. Services are running with the latest version."
 echo "You can monitor logs with: docker compose logs -f" 

@@ -21,6 +21,8 @@ Rybbit is updated frequently with new features and bug fixes. To update, run:
 
 The script runs `git stash` and `git pull` to update the repository, pulls the latest Docker images, and recreates the containers.
 
+To inspect the update or adjust your configuration before restarting, run `./update.sh --no-start`. This still stops the services and pulls the images. **Rybbit stays offline** until you run the start command printed by the script. It includes the `with-webserver` profile unless you set `USE_WEBSERVER=false` in `.env`.
+
 <Callout type="warn">
 `update.sh` stashes any local changes to tracked files, such as edits to `Caddyfile` or `docker-compose.yml`, and does not restore them. Your `.env` file is not affected. To get stashed edits back, run `git stash list` and `git stash pop`. Keep your customizations in `.env` and in a `docker-compose.override.yml` file, which Docker Compose loads automatically and `git stash` leaves alone.
 </Callout>
