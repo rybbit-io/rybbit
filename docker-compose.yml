@@ -1,7 +1,7 @@
 services:
   caddy:
     profiles: ["with-webserver"]
-    image: caddy:2.10.0
+    image: caddy:2.11.9
     container_name: caddy
     restart: unless-stopped
     ports:
@@ -22,7 +22,7 @@ services:
 
   clickhouse:
     container_name: clickhouse
-    image: clickhouse/clickhouse-server:26.3.17.4
+    image: clickhouse/clickhouse-server:26.3.62.3
     volumes:
       - clickhouse-data:/var/lib/clickhouse
     configs:
@@ -39,8 +39,11 @@ services:
       - CLICKHOUSE_DB=${CLICKHOUSE_DB:-analytics}
       - CLICKHOUSE_USER=${CLICKHOUSE_USER:-default}
       - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:-frog}
+      # Lets the backend provision the least-privilege `rybbit_query` user
+      # (custom SQL queries / dashboards) with SQL at startup.
+      - CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8123/ping"]
+      test: ["CMD", "clickhouse", "client", "-q", "SELECT 1"]
       interval: 3s
       timeout: 5s
       retries: 5
@@ -85,10 +88,10 @@ services:
       retries: 5
       start_period: 5s
     restart: unless-stopped
-    # Backs session tracking and the BullMQ queues. noeviction is required by
-    # BullMQ (evicting job keys corrupts queues); session keys carry a 30-minute
-    # TTL so memory stays bounded by active-user count. AOF (everysec) keeps
-    # queues durable across restarts.
+    # Backs session tracking, sticky identity, and bot-anomaly counters.
+    # noeviction keeps those keys from being dropped under memory pressure;
+    # session keys carry a 30-minute TTL so memory stays bounded by active-user
+    # count. AOF (everysec) keeps that state durable across restarts.
     command:
       - redis-server
       - --requirepass
@@ -113,6 +116,7 @@ services:
       - CLICKHOUSE_HOST=http://clickhouse:8123
       - CLICKHOUSE_DB=${CLICKHOUSE_DB:-analytics}
       - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:-frog}
+      - CLICKHOUSE_QUERY_PASSWORD=${CLICKHOUSE_QUERY_PASSWORD:-${CLICKHOUSE_PASSWORD:-frog}}
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432
       - POSTGRES_DB=${POSTGRES_DB:-analytics}
@@ -127,8 +131,8 @@ services:
       - DISABLE_TELEMETRY=${DISABLE_TELEMETRY}
       - MAPBOX_TOKEN=${MAPBOX_TOKEN}
       - CLUSTER_WORKERS=${CLUSTER_WORKERS:-4}
-      - DEPLOYMENT=${DEPLOYMENT}
       - LITE_DASHBOARD=${LITE_DASHBOARD}
+      - DASHBOARD_CACHE_TTL_SECONDS=${DASHBOARD_CACHE_TTL_SECONDS:-30}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
       - OPENROUTER_MODEL=${OPENROUTER_MODEL}
     depends_on:
@@ -145,6 +149,11 @@ services:
       retries: 5
       start_period: 10s
     restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "5"
 
   client:
     image: ghcr.io/rybbit-io/rybbit-client:${IMAGE_TAG:-latest}
@@ -162,11 +171,15 @@ services:
       - NODE_ENV=production
       - NEXT_PUBLIC_BACKEND_URL=${BASE_URL}
       - NEXT_PUBLIC_DISABLE_SIGNUP=${DISABLE_SIGNUP}
-      - NEXT_PUBLIC_DEPLOYMENT=${DEPLOYMENT}
       - NEXT_PUBLIC_LITE_DASHBOARD=${LITE_DASHBOARD}
     depends_on:
       - backend
     restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "5"
 
 volumes:
   clickhouse-data:

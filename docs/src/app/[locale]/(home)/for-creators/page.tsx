@@ -81,7 +81,7 @@ export default function ForCreatorsPage() {
       <InteriorPageHero
         eyebrow="Rybbit for creators & publishers"
         title="Know what resonates. Skip the surveillance."
-        description="See which posts land, where readers come from, and which searches bring them in. No cookies, no fingerprinting, no consent banner on the people who read you."
+        description="See which posts land, where readers come from, and which searches bring them in, with no cookies, fingerprinting, or consent banner on the people who read you."
         eventLocation="for_creators_hero"
       />
 
@@ -107,7 +107,7 @@ export default function ForCreatorsPage() {
             <div className="flex items-end px-5 py-10 sm:px-8 md:py-20 lg:col-span-5 lg:px-10">
               <p className="max-w-md text-lg leading-8 text-neutral-600 text-pretty dark:text-neutral-400">
                 Free analytics is paid for with your audience's data. Rybbit's answer is structural: no cookies, no
-                personal data, daily-salted IDs that can't fingerprint anyone, and a subscription instead of an ad
+                personal data, hashed visitor IDs (with an optional daily salt), and a subscription instead of an ad
                 machine behind the numbers.
               </p>
             </div>
@@ -122,8 +122,8 @@ export default function ForCreatorsPage() {
             <article className="bg-white px-5 py-10 dark:bg-neutral-950 sm:px-8 lg:col-span-7 lg:px-10">
               <h3 className="text-lg font-semibold tracking-tight">Which posts actually land</h3>
               <p className="mt-2 max-w-lg text-sm leading-6 text-neutral-600 dark:text-neutral-400">
-                Top pages in realtime, so on publish day you watch a post find its readers. Over months, you learn
-                which topics deserve the sequel.
+                Top pages in realtime, so on publish day you watch a post find its readers. Over months, you learn which
+                topics deserve the sequel.
               </p>
               <ul className="mt-6 max-w-lg divide-y divide-neutral-200 rounded-md border border-neutral-200 text-sm dark:divide-neutral-800 dark:border-neutral-800">
                 {topPosts.map(post => (
@@ -163,7 +163,7 @@ export default function ForCreatorsPage() {
               <h3 className="text-lg font-semibold tracking-tight">Goals for the numbers that pay</h3>
               <p className="mt-2 max-w-lg text-sm leading-6 text-neutral-600 dark:text-neutral-400">
                 Set a goal on newsletter signups or a product page, and see which posts convert readers into
-                subscribers. That&apos;s the difference between traffic and an audience.
+                subscribers.
               </p>
               <Link
                 href="/features/goals"
@@ -188,12 +188,12 @@ export default function ForCreatorsPage() {
               id="creators-public-title"
               className="max-w-xl text-4xl font-semibold leading-[1.04] tracking-[-0.035em] text-balance md:text-5xl"
             >
-              Build in public. Literally.
+              Build in public.
             </h2>
             <p className="mt-6 max-w-xl text-base leading-7 text-neutral-600 dark:text-neutral-400">
               Make your dashboard fully public and put the link in your bio, or share it privately with a secret link
-              when a sponsor asks for real numbers. Your stats become something you can point at instead of a
-              screenshot you have to crop.
+              when a sponsor asks for real numbers. Your stats become something you can point at instead of a screenshot
+              you have to crop.
             </p>
           </div>
           <div className="flex flex-col justify-center px-5 py-10 sm:px-8 md:py-20 lg:col-span-5 lg:px-10">
@@ -210,7 +210,7 @@ export default function ForCreatorsPage() {
         </div>
       </section>
 
-      <PersonaFaqSection heading="Creator questions, answered plainly." items={faqItems} />
+      <PersonaFaqSection heading="Creator FAQ" items={faqItems} />
       <PersonaCrossLinks current="for-creators" />
 
       <CTASection

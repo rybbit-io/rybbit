@@ -1,10 +1,19 @@
 import { FilterParams } from "@rybbit/shared";
 import { FastifyReply, FastifyRequest } from "fastify";
-import { enrichWithTraits, getTimeStatement } from "../utils/utils.js";
+import { z } from "zod";
+import { enrichWithTraits } from "../utils/utils.js";
+import { getTimeStatement } from "../utils/timeWindow.js";
 import { GetSessionsResponse } from "../sessions/getSessions.js";
-import { getFilterStatement } from "../utils/getFilterStatement.js";
 import { analyticsRoute, runAnalyticsQuery } from "../utils/analyticsQuery.js";
-import { buildFunnelStepCondition, FunnelStep } from "./funnelSteps.js";
+import { SESSION_CHANNEL_AGG, SESSION_REFERRER_AGG } from "../utils/sessionAttribution.js";
+import { buildFilteredSessionsCTE } from "../utils/sessionFilters.js";
+import {
+  buildFunnelStepCondition,
+  FunnelStep,
+  INVALID_FUNNEL_STEPS_ERROR,
+  MAX_FUNNEL_STEPS,
+  parseFunnelSteps,
+} from "./funnelSteps.js";
 
 type Funnel = {
   steps: FunnelStep[];
@@ -20,8 +29,12 @@ export interface GetFunnelStepSessionsRequest {
     mode: "reached" | "dropped";
     limit?: number;
     page: number;
+    /** "true" lists only the sessions that have a replay. */
+    replays_only?: string;
   }>;
 }
+
+const replaysOnlySchema = z.enum(["true", "false"]).optional();
 
 export const buildFunnelStepSessionsQuery = (
   query: GetFunnelStepSessionsRequest["Querystring"],
@@ -30,25 +43,25 @@ export const buildFunnelStepSessionsQuery = (
   stepNumber: number
 ) => {
   const { mode } = query;
+  const replaysOnly = query.replays_only === "true";
   const timeStatement = getTimeStatement(query);
-
-  // Applied once, in the SessionActions CTE against raw events (same as the
-  // funnel analyze endpoint), where every filter parameter's column exists.
-  // Re-applying it to the aggregated outer query breaks on parameters the
-  // aggregate doesn't project (utm_*, pathname, timezone → unknown identifier).
-  const filterStatement = getFilterStatement(query.filters, siteId, timeStatement);
+  const filteredSessionsCTE = buildFilteredSessionsCTE(query.filters, siteId, timeStatement);
 
   // Build conditional statements for each step we need
   const stepsToCheck = mode === "reached" ? stepNumber : stepNumber + 1;
   const stepConditions = steps.slice(0, stepsToCheck).map(step => buildFunnelStepCondition(step));
 
-  // Build CTEs for each funnel step to identify qualifying sessions
+  // Build CTEs for each funnel step to identify qualifying sessions. Steps are
+  // ordered by the millisecond timestamp, as in the analyze and summary queries,
+  // so a session counted as continuing is never listed as dropped (a pageview
+  // and the event it fires often share a second).
   const stepCTEs = [
     `
+    ${filteredSessionsCTE ? `${filteredSessionsCTE},` : ""}
     SessionActions AS (
       SELECT
         session_id,
-        timestamp,
+        timestamp_ms,
         pathname,
         event_name,
         type,
@@ -57,15 +70,15 @@ export const buildFunnelStepSessionsQuery = (
         url_parameters,
         tag
       FROM events
+      ${filteredSessionsCTE ? "INNER JOIN FilteredSessions USING (session_id)" : ""}
       WHERE
         site_id = {siteId:Int32}
         ${timeStatement}
-        ${filterStatement}
     ),
     Step1 AS (
       SELECT DISTINCT
         session_id,
-        min(timestamp) as step_time
+        min(timestamp_ms) as step_time
       FROM SessionActions
       WHERE ${stepConditions[0]}
       GROUP BY session_id
@@ -78,17 +91,18 @@ export const buildFunnelStepSessionsQuery = (
     Step${i + 1} AS (
       SELECT DISTINCT
         s${i}.session_id,
-        min(sa.timestamp) as step_time
+        min(sa.timestamp_ms) as step_time
       FROM Step${i} s${i}
       JOIN SessionActions sa ON s${i}.session_id = sa.session_id
       WHERE
-        sa.timestamp > s${i}.step_time
+        sa.timestamp_ms > s${i}.step_time
         AND ${stepConditions[i]}
       GROUP BY s${i}.session_id
     )`);
   }
 
   // Determine which sessions to retrieve
+  const replayCondition = replaysOnly ? "session_id IN (SELECT session_id FROM ReplaySessions)" : "";
   let targetSessionsCTE = "";
   if (mode === "reached") {
     // Sessions that completed step N
@@ -96,6 +110,7 @@ export const buildFunnelStepSessionsQuery = (
     TargetSessions AS (
       SELECT session_id
       FROM Step${stepNumber}
+      ${replayCondition ? `WHERE ${replayCondition}` : ""}
     )`;
   } else {
     // Sessions that completed step N but NOT step N+1
@@ -107,6 +122,7 @@ export const buildFunnelStepSessionsQuery = (
         SELECT session_id
         FROM Step${stepNumber + 1}
       )
+      ${replayCondition ? `AND ${replayCondition}` : ""}
     )`;
   }
 
@@ -114,6 +130,15 @@ export const buildFunnelStepSessionsQuery = (
   return `
     WITH
     ${stepCTEs.join(",\n")}
+    ,
+    -- Same rule as the sessions list: a replay with at least two recorded events
+    ReplaySessions AS (
+      SELECT DISTINCT session_id
+      FROM session_replay_metadata_v2
+      FINAL
+      WHERE site_id = {siteId:Int32}
+        AND event_count >= 2
+    )
     ,
     ${targetSessionsCTE}
     ,
@@ -133,8 +158,8 @@ export const buildFunnelStepSessionsQuery = (
         argMax(e.operating_system_version, e.timestamp) AS operating_system_version,
         argMax(e.screen_width, e.timestamp) AS screen_width,
         argMax(e.screen_height, e.timestamp) AS screen_height,
-        argMin(e.referrer, e.timestamp) AS referrer,
-        argMin(e.channel, e.timestamp) AS channel,
+        ${SESSION_REFERRER_AGG} AS referrer,
+        ${SESSION_CHANNEL_AGG} AS channel,
         argMin(e.hostname, e.timestamp) AS hostname,
         argMin(e.page_title, e.timestamp) AS page_title,
         argMin(e.querystring, e.timestamp) AS querystring,
@@ -146,8 +171,8 @@ export const buildFunnelStepSessionsQuery = (
         MAX(e.timestamp) AS session_end,
         MIN(e.timestamp) AS session_start,
         dateDiff('second', MIN(e.timestamp), MAX(e.timestamp)) AS session_duration,
-        argMinIf(e.pathname, e.timestamp, e.type = 'pageview') AS entry_page,
-        argMaxIf(e.pathname, e.timestamp, e.type = 'pageview') AS exit_page,
+        argMinIf(e.pathname, e.timestamp_ms, e.type = 'pageview') AS entry_page,
+        argMaxIf(e.pathname, e.timestamp_ms, e.type = 'pageview') AS exit_page,
         countIf(e.type = 'pageview') AS pageviews,
         countIf(e.type = 'custom_event') AS events,
         countIf(e.type = 'error') AS errors,
@@ -164,10 +189,13 @@ export const buildFunnelStepSessionsQuery = (
       GROUP BY
         e.session_id,
         e.user_id
-      ORDER BY session_end DESC
     )
-    SELECT *
-    FROM AggregatedSessions
+    SELECT
+      a.*,
+      if(r.session_id != '', 1, 0) AS has_replay
+    FROM AggregatedSessions a
+    LEFT JOIN ReplaySessions r ON a.session_id = r.session_id
+    ORDER BY a.session_end DESC
     LIMIT {limit:Int32} OFFSET {offset:Int32}
     `;
 };
@@ -175,15 +203,15 @@ export const buildFunnelStepSessionsQuery = (
 export const getFunnelStepSessions = analyticsRoute<GetFunnelStepSessionsRequest>(
   "funnel step sessions",
   async (req: FastifyRequest<GetFunnelStepSessionsRequest>, res: FastifyReply) => {
-    const { steps } = req.body;
     const { stepNumber: stepNumberStr, siteId } = req.params;
     const { mode, page, limit } = req.query;
 
     const stepNumber = parseInt(stepNumberStr, 10);
 
-    // Validate request
-    if (!steps || steps.length < 2) {
-      return res.status(400).send({ error: "At least 2 steps are required for a funnel" });
+    // The steps become SQL, so the body is checked field by field, not just counted.
+    const steps = parseFunnelSteps(req.body?.steps, MAX_FUNNEL_STEPS);
+    if (!steps) {
+      return res.status(400).send({ error: INVALID_FUNNEL_STEPS_ERROR });
     }
 
     if (isNaN(stepNumber) || stepNumber < 1 || stepNumber > steps.length) {
@@ -192,6 +220,10 @@ export const getFunnelStepSessions = analyticsRoute<GetFunnelStepSessionsRequest
 
     if (mode !== "reached" && mode !== "dropped") {
       return res.status(400).send({ error: "Mode must be 'reached' or 'dropped'" });
+    }
+
+    if (!replaysOnlySchema.safeParse(req.query.replays_only).success) {
+      return res.status(400).send({ error: "replays_only must be 'true' or 'false'" });
     }
 
     // For final step in "dropped" mode, return empty results (no drop-off possible)

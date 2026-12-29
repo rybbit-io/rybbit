@@ -1,5 +1,9 @@
 import { Redis } from "ioredis";
+import { isIP } from "node:net";
 import { createServiceLogger } from "../../lib/logger/logger.js";
+import { API_RATE_LIMIT_LUA } from "./apiRateLimitLua.js";
+import { IMPORT_LOCK_RELEASE_LUA, IMPORT_QUOTA_RESERVE_LUA } from "./importQuotaLua.js";
+import { REPLAY_BUDGET_LUA } from "./replayBudgetLua.js";
 import { STICKY_RESOLVE_LUA } from "./stickyResolveLua.js";
 
 const logger = createServiceLogger("redis");
@@ -12,10 +16,14 @@ const REDIS_COMMAND_TIMEOUT_MS = 1000;
 // concern its own connection so, for example, session resolution never waits on
 // the heavier multi-key anomaly Lua script that runs on the same event.
 function createRedisClient(label: string): Redis {
+  const host = process.env.REDIS_HOST || "localhost";
   const client = new Redis({
-    host: process.env.REDIS_HOST || "localhost",
+    host,
     port: parseInt(process.env.REDIS_PORT || "6379", 10),
+    ...(process.env.REDIS_USERNAME ? { username: process.env.REDIS_USERNAME } : {}),
     ...(process.env.REDIS_PASSWORD ? { password: process.env.REDIS_PASSWORD } : {}),
+    // Node sends no SNI unless servername is set, and SNI must not be an IP.
+    ...(process.env.REDIS_TLS === "true" ? { tls: isIP(host) ? {} : { servername: host } } : {}),
     commandTimeout: REDIS_COMMAND_TIMEOUT_MS,
     maxRetriesPerRequest: 3,
     retryStrategy: (times: number) => Math.min(times * 200, 5000),
@@ -41,9 +49,11 @@ function createRedisClient(label: string): Redis {
 }
 
 // Shared request/response client for bot detection (anomaly scoring + stats) and
-// general use. Distinct from the BullMQ connections used by the uptime service
-// (those have their own settings).
+// general use.
 export const redis = createRedisClient("main");
+
+// Dashboard JSON responses must not queue behind tracking/session commands.
+export const dashboardCacheRedis = createRedisClient("dashboard-cache");
 
 // Dedicated connection for per-event session resolution. Isolated from `redis`
 // so a session GET/SET is never head-of-line blocked behind the anomaly scorer's
@@ -156,6 +166,94 @@ export function stickyResolve(input: StickyResolveInput): Promise<[string, Stick
   );
 }
 
+// Dedicated connection for the per-session replay byte budget. Every replay
+// batch runs this script, so it gets its own connection for the same reason as
+// `sessionRedis`.
+export const replayBudgetRedis = createRedisClient("replay-budget");
+
+replayBudgetRedis.defineCommand("replayBudgetCharge", {
+  numberOfKeys: 1,
+  lua: REPLAY_BUDGET_LUA,
+});
+
+interface ReplayBudgetRedis extends Redis {
+  replayBudgetCharge(key: string, bytes: number, capBytes: number, ttlMs: number): Promise<[number, number]>;
+}
+
+/**
+ * Charge `bytes` against a session's replay budget. Accepted while the session
+ * is under `capBytes`; the TTL slides on every call. Atomic across all workers.
+ */
+export async function replayBudgetCharge(
+  key: string,
+  bytes: number,
+  capBytes: number,
+  ttlMs: number
+): Promise<{ accepted: boolean; usedBytes: number }> {
+  const [accepted, usedBytes] = await (replayBudgetRedis as ReplayBudgetRedis).replayBudgetCharge(
+    key,
+    bytes,
+    capBytes,
+    ttlMs
+  );
+  return { accepted: accepted === 1, usedBytes };
+}
+
+// Dedicated connection for API-key rate limiting, isolated for the same reason
+// as `sessionRedis`: every authenticated API request runs this script, and a
+// shared connection would put it behind the heavier anomaly Lua call.
+export const apiRateLimitRedis = createRedisClient("api-rate-limit");
+
+apiRateLimitRedis.defineCommand("apiRateLimit", {
+  numberOfKeys: 2,
+  lua: API_RATE_LIMIT_LUA,
+});
+
+interface ApiRateLimitRedis extends Redis {
+  apiRateLimit(...args: (string | number)[]): Promise<[number, number, number, number, number]>;
+}
+
+export interface ApiRateLimitInput {
+  burstKey: string;
+  dailyKey: string;
+  burstCapacity: number;
+  /** Tokens restored per second; capacity/refillPerSecond is the drain time. */
+  burstRefillPerSecond: number;
+  /** 0 = unlimited (self-hosted). */
+  dailyLimit: number;
+  dailyTtlSeconds: number;
+  observeOnly: boolean;
+}
+
+export interface ApiRateLimitResult {
+  allowed: boolean;
+  /** 0 = within limits, 1 = burst tier, 2 = daily tier. */
+  scope: number;
+  burstRemaining: number;
+  /** -1 when the daily tier is unlimited. */
+  dailyRemaining: number;
+  retryAfterMs: number;
+}
+
+/**
+ * Charge one request against an owner's burst bucket and daily quota. Atomic
+ * across all workers and replicas; one round-trip.
+ */
+export async function apiRateLimitConsume(input: ApiRateLimitInput): Promise<ApiRateLimitResult> {
+  const [allowed, scope, burstRemaining, dailyRemaining, retryAfterMs] = await (
+    apiRateLimitRedis as ApiRateLimitRedis
+  ).apiRateLimit(
+    input.burstKey,
+    input.dailyKey,
+    input.burstCapacity,
+    input.burstRefillPerSecond,
+    input.dailyLimit,
+    input.dailyTtlSeconds,
+    input.observeOnly ? 1 : 0
+  );
+  return { allowed: allowed === 1, scope, burstRemaining, dailyRemaining, retryAfterMs };
+}
+
 // Rolling-window counters for the bot anomaly scorer. Each counter is a sorted
 // set: member -> observation, score -> time (ms). For event-rate counters the
 // member is a unique per-event token (so cardinality == event count); for
@@ -177,10 +275,27 @@ export function stickyResolve(input: StickyResolveInput): Promise<[string, Stick
 // top/total is the modal share, which separates an organic population (one
 // dominant browser version) from a fleet rotating a fixed list of user agents.
 //
+// Two further kinds serve aggregate rules that ask about a whole cohort rather
+// than one visitor, where per-member bookkeeping would be far too expensive to
+// keep. Both live inside a fixed time bucket encoded in the key by the caller,
+// exactly like a distribution, so the key simply expires. "counter" is a plain
+// monotonic INCR — the cheapest possible answer to "how many events did this
+// cohort produce this bucket?" — and ignores the member entirely. "cardinality"
+// is a HyperLogLog: an approximate distinct count for dimensions such as distinct
+// paths or distinct actors, where the true cardinality can reach tens of
+// thousands and a sorted set holding every member would be far too large.
+//
+// The three fixed-bucket kinds also have a read-only form (an upper-case wire
+// code), which reports the bucket without adding to it. Some rules count one
+// kind of event and must be consulted on another — "has this actor clicked
+// anything today?" is asked on a pageview, and must not be answered by counting
+// the pageview as a click.
+//
 // numberOfKeys is omitted so the key count can be passed per call. KEYS holds the
 // counter keys; ARGV is [nowMs, then (kind, member, windowMs, maxSize) per key].
-// Every key yields three results — [count, 0, 0] for rolling counters and
-// [total, top, distinct] for distributions — so the caller can index by position.
+// Every key yields three results — [count, 0, 0] for rolling counters, plain
+// counters and cardinality estimates, and [total, top, distinct] for
+// distributions — so the caller can index by position.
 redis.defineCommand("anomalyObserve", {
   lua: `
     local now = tonumber(ARGV[1])
@@ -193,13 +308,16 @@ redis.defineCommand("anomalyObserve", {
       local windowMs = tonumber(ARGV[base + 3])
       local maxSize = tonumber(ARGV[base + 4])
       local out = (i - 1) * 3
-      if kind == 'h' then
+      if kind == 'h' or kind == 'H' then
         -- Only admit a new field while under the cap; already-tracked fields keep
         -- counting, so a high-cardinality flood cannot grow the hash without bound.
-        if maxSize <= 0 or redis.call('HEXISTS', key, member) == 1 or redis.call('HLEN', key) < maxSize then
-          redis.call('HINCRBY', key, member, 1)
+        -- 'H' is the read-only form: it reports the bucket without touching it.
+        if kind == 'h' then
+          if maxSize <= 0 or redis.call('HEXISTS', key, member) == 1 or redis.call('HLEN', key) < maxSize then
+            redis.call('HINCRBY', key, member, 1)
+          end
+          redis.call('PEXPIRE', key, windowMs)
         end
-        redis.call('PEXPIRE', key, windowMs)
         local total = 0
         local top = 0
         local values = redis.call('HVALS', key)
@@ -211,6 +329,31 @@ redis.defineCommand("anomalyObserve", {
         results[out + 1] = total
         results[out + 2] = top
         results[out + 3] = #values
+      elseif kind == 'c' then
+        -- Plain monotonic counter inside the caller-encoded bucket; member unused.
+        results[out + 1] = redis.call('INCR', key)
+        redis.call('PEXPIRE', key, windowMs)
+        results[out + 2] = 0
+        results[out + 3] = 0
+      elseif kind == 'C' then
+        -- Read-only counter: the bucket's value as it stands, 0 if it never began.
+        results[out + 1] = tonumber(redis.call('GET', key) or '0')
+        results[out + 2] = 0
+        results[out + 3] = 0
+      elseif kind == 'P' then
+        -- Read-only cardinality. PFCOUNT on a missing key is 0.
+        results[out + 1] = redis.call('PFCOUNT', key)
+        results[out + 2] = 0
+        results[out + 3] = 0
+      elseif kind == 'p' then
+        -- HyperLogLog: an approximate distinct count for dimensions whose true
+        -- cardinality can reach tens of thousands (distinct paths, distinct
+        -- actors), where a sorted set holding every member would be far too large.
+        redis.call('PFADD', key, member)
+        redis.call('PEXPIRE', key, windowMs)
+        results[out + 1] = redis.call('PFCOUNT', key)
+        results[out + 2] = 0
+        results[out + 3] = 0
       else
         redis.call('ZADD', key, now, member)
         redis.call('ZREMRANGEBYSCORE', key, '-inf', '(' .. (now - windowMs))
@@ -231,15 +374,31 @@ export interface AnomalyCounterSpec {
   /** Fully-namespaced Redis key for this counter. */
   key: string;
   /**
-   * Rolling sorted-set counter (default) or fixed-bucket value distribution. A
-   * distribution key must already encode its time bucket.
+   * How this counter stores its observations:
+   * - `rolling` (default) — sorted set over a sliding `windowMs`; reports exact
+   *   cardinality.
+   * - `distribution` — hash of value -> count; reports total, top and distinct.
+   * - `counter` — plain monotonic INCR; reports the incremented value. `member`
+   *   and `maxSize` are unused.
+   * - `cardinality` — HyperLogLog; reports an approximate distinct count.
+   *   `maxSize` is unused.
+   *
+   * `rolling` manages its own window, so its key may be stable. The other three
+   * kinds are fixed-bucket: the key must already encode its time bucket, since
+   * they only expire rather than trim.
    */
-  kind?: "rolling" | "distribution";
-  /** Unique per-event token (rate counters) or observed value (distinct/distribution counters). */
+  kind?: "rolling" | "distribution" | "counter" | "cardinality";
+  /**
+   * Report the bucket without adding this event to it. Only the fixed-bucket
+   * kinds support it; a rolling window trims as it counts, so it has no
+   * read-only form and the flag is ignored there.
+   */
+  readOnly?: boolean;
+  /** Unique per-event token (rate counters) or observed value (distinct/distribution/cardinality counters). */
   member: string;
-  /** Rolling window for `rolling`; key TTL for `distribution`. */
+  /** Rolling window for `rolling`; key TTL for the fixed-bucket kinds. */
   windowMs: number;
-  /** Hard cap on stored members/fields; 0 disables trimming. */
+  /** Hard cap on stored members/fields; 0 disables trimming. Unused by `counter` and `cardinality`. */
   maxSize: number;
 }
 
@@ -254,17 +413,34 @@ interface AnomalyRedis extends Redis {
   anomalyObserve(...args: (string | number)[]): Promise<number[]>;
 }
 
+// Wire codes the Lua script dispatches on. Written as an exhaustive map rather
+// than a ternary so a new kind cannot silently fall through to a rolling counter.
+const ANOMALY_KIND_CODES: Record<NonNullable<AnomalyCounterSpec["kind"]>, string> = {
+  rolling: "z",
+  distribution: "h",
+  counter: "c",
+  cardinality: "p",
+};
+
 /**
  * Observe one event against a batch of counters and return each counter's
  * current reading, in the same order as `specs`. Atomic across all workers; a
- * single round-trip regardless of how many counters are passed. Rolling counters
- * report cardinality in `total`; distributions fill all three fields.
+ * single round-trip regardless of how many counters are passed. Distributions
+ * fill all three fields; every other kind reports its single number in `total`
+ * and leaves `top`/`distinct` at zero.
  */
 export async function anomalyObserve(nowMs: number, specs: AnomalyCounterSpec[]): Promise<AnomalyDistribution[]> {
   const keys = specs.map(spec => spec.key);
   const args: (string | number)[] = [specs.length, ...keys, nowMs];
   for (const spec of specs) {
-    args.push(spec.kind === "distribution" ? "h" : "z", spec.member, spec.windowMs, spec.maxSize);
+    const kind = spec.kind ?? "rolling";
+    const code = ANOMALY_KIND_CODES[kind];
+    args.push(
+      spec.readOnly && kind !== "rolling" ? code.toUpperCase() : code,
+      spec.member,
+      spec.windowMs,
+      spec.maxSize
+    );
   }
   const flat = await (redis as AnomalyRedis).anomalyObserve(...args);
   return specs.map((_, index) => ({
@@ -272,4 +448,51 @@ export async function anomalyObserve(nowMs: number, specs: AnomalyCounterSpec[])
     top: flat[index * 3 + 1] ?? 0,
     distinct: flat[index * 3 + 2] ?? 0,
   }));
+}
+
+// Data import lock and monthly quota (importQuotaManager), shared so every cluster
+// worker enforces one import per organization and one quota. Imports are rare and
+// each call is a single small script, so they use the main connection.
+redis.defineCommand("importLockRelease", { numberOfKeys: 1, lua: IMPORT_LOCK_RELEASE_LUA });
+redis.defineCommand("importQuotaReserve", { numberOfKeys: 1, lua: IMPORT_QUOTA_RESERVE_LUA });
+
+interface ImportRedis extends Redis {
+  importLockRelease(key: string, owner: string): Promise<number>;
+  importQuotaReserve(key: string, ...args: (string | number)[]): Promise<number[]>;
+}
+
+/** Takes the lock for `owner` unless someone holds it. Atomic across all workers. */
+export async function importLockAcquire(key: string, owner: string, ttlMs: number): Promise<boolean> {
+  return (await redis.set(key, owner, "PX", ttlMs, "NX")) === "OK";
+}
+
+/** Releases the lock if `owner` still holds it. */
+export async function importLockRelease(key: string, owner: string): Promise<boolean> {
+  return (await (redis as ImportRedis).importLockRelease(key, owner)) === 1;
+}
+
+export interface ImportQuotaRequest {
+  /** yyyyMM */
+  month: string;
+  /** Events the caller knows are counted for the month; the shared count never drops below it. */
+  baseline: number;
+  requested: number;
+}
+
+/**
+ * Reserves up to `requested` events per month against `monthlyLimit` and returns how many
+ * were granted, in the same order. Atomic across all workers; one round-trip.
+ */
+export async function importQuotaReserve(
+  key: string,
+  monthlyLimit: number,
+  ttlMs: number,
+  requests: ImportQuotaRequest[]
+): Promise<number[]> {
+  const args: (string | number)[] = [monthlyLimit, ttlMs];
+  for (const request of requests) {
+    args.push(request.month, request.baseline, request.requested);
+  }
+  const granted = await (redis as ImportRedis).importQuotaReserve(key, ...args);
+  return requests.map((_, index) => Number(granted[index] ?? 0));
 }

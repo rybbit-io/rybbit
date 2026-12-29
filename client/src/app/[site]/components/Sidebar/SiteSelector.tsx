@@ -7,6 +7,7 @@ import { Favicon } from "../../../../components/Favicon";
 import { Button } from "../../../../components/ui/button";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "../../../../components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "../../../../components/ui/popover";
+import { useCanInOrg } from "../../../../hooks/usePermissions";
 import { authClient } from "../../../../lib/auth";
 import { useStore } from "../../../../lib/store";
 import { userStore } from "../../../../lib/userStore";
@@ -79,6 +80,7 @@ function SiteSelectorContent({ onSiteSelect }: { onSiteSelect: () => void }) {
   const t = useExtracted();
   const { data: activeOrganization } = authClient.useActiveOrganization();
   const { data: sites } = useGetSitesFromOrg(activeOrganization?.id);
+  const canAddSites = useCanInOrg("sites:create", activeOrganization?.id);
   const embed = useEmbedablePage();
 
   const pathname = usePathname();
@@ -172,7 +174,7 @@ function SiteSelectorContent({ onSiteSelect }: { onSiteSelect: () => void }) {
         </div>
       )}
 
-      {!isDemo && (
+      {!isDemo && canAddSites && (
         <div className="border-t border-neutral-200 dark:border-neutral-800 p-1">
           <AddSite
             trigger={
@@ -198,7 +200,10 @@ function SiteSelectorWrapper() {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         {site ? (
-          <button className="flex gap-2 items-center border border-neutral-200 dark:border-neutral-800 rounded-lg py-1.5 px-3 justify-start cursor-pointer hover:bg-neutral-150 dark:hover:bg-neutral-800/50 data-[state=open]:bg-neutral-150 dark:data-[state=open]:bg-neutral-800/50 transition-colors h-[36px] w-full">
+          <button
+            type="button"
+            className="flex gap-2 items-center border border-neutral-200 dark:border-neutral-800 rounded-lg px-3 justify-start cursor-pointer hover:bg-neutral-100 dark:hover:bg-neutral-800/50 data-[state=open]:bg-neutral-150 dark:data-[state=open]:bg-neutral-800/50 transition-colors h-9 w-full"
+          >
             <Favicon domain={site.domain} className="w-5 h-5" />
             <div className="text-neutral-900 dark:text-white truncate text-sm flex-1 text-left">{site.name}</div>
             {!embed && (
@@ -211,7 +216,10 @@ function SiteSelectorWrapper() {
             )}
           </button>
         ) : (
-          <button className="flex gap-2 border border-neutral-200 dark:border-neutral-800 rounded-lg py-1.5 px-3 justify-start items-center h-[36px] w-full animate-pulse">
+          <button
+            type="button"
+            className="flex gap-2 border border-neutral-200 dark:border-neutral-800 rounded-lg px-3 justify-start items-center h-9 w-full animate-pulse"
+          >
             <div className="w-5 h-5 bg-neutral-200 dark:bg-neutral-800 rounded"></div>
             <div className="h-4 bg-neutral-200 dark:bg-neutral-800 rounded w-24 flex-1"></div>
             {!embed && <ChevronDown className="w-4 h-4 text-neutral-600 dark:text-neutral-400" />}

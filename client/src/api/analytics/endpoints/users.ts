@@ -1,7 +1,4 @@
-import { Filter } from "@rybbit/shared";
 import { authedFetch } from "../../utils";
-import { CommonApiParams, PaginationParams, SortParams, toQueryParams } from "./types";
-import type { GetSessionsResponse } from "./sessions";
 
 // User response type
 export type UsersResponse = {
@@ -109,80 +106,34 @@ export interface UserSessionCountResponse {
   sessions: number;
 }
 
-export interface UsersParams extends CommonApiParams, PaginationParams, SortParams {
-  pageSize?: number;
-  identifiedOnly?: boolean;
-  search?: string;
-  searchField?: string;
-}
-
-export interface UserSessionsParams extends CommonApiParams {
-  userId: string;
-}
-
-export interface UserSessionCountParams {
-  userId: string;
-  timeZone: string;
-  filters?: Filter[];
-}
-
 export interface UsersListResponse {
   data: UsersResponse[];
   totalCount: number;
   page: number;
   pageSize: number;
+  // More profiles matched a name, username or email search than the server
+  // looks up at once; the list covers the most recently updated of them.
+  searchLimited?: boolean;
+  // A trait group was asked for in a period with too many identified users to
+  // join to their traits.
+  breakdownLimited?: boolean;
 }
 
-/**
- * Fetch users list with pagination
- * GET /api/users/:site
- */
-export async function fetchUsers(site: string | number, params: UsersParams): Promise<UsersListResponse> {
-  const queryParams = {
-    ...toQueryParams(params),
-    page: params.page,
-    page_size: params.pageSize ?? params.limit,
-    sort_by: params.sortBy,
-    sort_order: params.sortOrder,
-    identified_only: params.identifiedOnly,
-    search: params.search || undefined,
-    search_field: params.searchField || undefined,
-  };
-
-  const response = await authedFetch<UsersListResponse>(`/sites/${site}/users`, queryParams);
-  return response;
-}
-
-/**
- * Fetch session count per day for a user
- * GET /api/users/session-count/:site
- */
-export async function fetchUserSessionCount(
-  site: string | number,
-  params: UserSessionCountParams
-): Promise<{ data: UserSessionCountResponse[] }> {
-  const response = await authedFetch<{ data: UserSessionCountResponse[] }>(`/sites/${site}/users/session-count`, {
-    user_id: params.userId,
-    time_zone: params.timeZone,
-    filters: params.filters?.length ? params.filters : undefined,
-  });
-  return response;
-}
-
-/**
- * Fetch detailed user information, optionally scoped to a time range and filters
- * GET /api/users/:userId/:site
- */
-export async function fetchUserInfo(
-  site: string | number,
-  userId: string,
-  params?: CommonApiParams
-): Promise<UserInfo> {
-  const response = await authedFetch<{ data: UserInfo }>(
-    `/sites/${site}/users/${encodeURIComponent(userId)}`,
-    params ? toQueryParams(params) : undefined
-  );
-  return response.data;
+// The Users page's stat band figures for one period
+export interface UsersSummary {
+  users: number;
+  identified_users: number;
+  // Sum of every user's session count
+  sessions: number;
+  identified_sessions: number;
+  // Null for an all-time period, which has no earlier window to look back over
+  new_users: number | null;
+  returning_users: number | null;
+  // How far back "new" looks, in days
+  lookback_days: number;
+  // Users with at least power_min_sessions sessions in the period
+  power_users: number;
+  power_min_sessions: number;
 }
 
 export interface IdentifyUserPayload {

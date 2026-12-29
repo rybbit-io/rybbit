@@ -1,8 +1,10 @@
 import { FastifyReply, FastifyRequest } from "fastify";
-import { getTimeStatement } from "../utils/utils.js";
+import { getTimeStatement } from "../utils/timeWindow.js";
 import { FilterParams } from "@rybbit/shared";
-import { getFilterStatement } from "../utils/getFilterStatement.js";
 import { analyticsRoute, getPaginationStatements, runPaginatedQuery } from "../utils/analyticsQuery.js";
+import { buildSessionAndRowFilterFragments, TARGET_EVENT_ROW_LEVEL_PARAMS } from "../utils/sessionFilters.js";
+import { WebVitalRatingCounts } from "../types.js";
+import { WEB_VITAL_RATING_COLUMNS, webVitalRatingCounts } from "./webVitalRatings.js";
 
 interface GetPerformanceByDimensionRequest {
   Params: {
@@ -46,7 +48,7 @@ export type PerformanceByDimensionItem = {
   ttfb_p75: number | null;
   ttfb_p90: number | null;
   ttfb_p99: number | null;
-};
+} & WebVitalRatingCounts;
 
 type GetPerformanceByDimensionPaginatedResponse = {
   data: PerformanceByDimensionItem[];
@@ -68,7 +70,13 @@ export const buildPerformanceByDimensionQuery = (
   }
 
   const timeStatement = getTimeStatement(query);
-  const filterStatement = getFilterStatement(filters, siteId, timeStatement);
+  const { filteredSessionsCTE, rowFilterStatement } = buildSessionAndRowFilterFragments(
+    filters,
+    siteId,
+    timeStatement,
+    TARGET_EVENT_ROW_LEVEL_PARAMS
+  );
+  const sessionJoin = filteredSessionsCTE ? "INNER JOIN FilteredSessions USING (session_id)" : "";
 
   const { limitStatement, offsetStatement } = getPaginationStatements(query, 100, isCountQuery);
 
@@ -135,14 +143,16 @@ export const buildPerformanceByDimensionQuery = (
             quantileIf(0.5)(ttfb, ttfb IS NOT NULL) as ttfb_p50,
             quantileIf(0.75)(ttfb, ttfb IS NOT NULL) as ttfb_p75,
             quantileIf(0.9)(ttfb, ttfb IS NOT NULL) as ttfb_p90,
-            quantileIf(0.99)(ttfb, ttfb IS NOT NULL) as ttfb_p99
+            quantileIf(0.99)(ttfb, ttfb IS NOT NULL) as ttfb_p99,
+            ${webVitalRatingCounts()}
         FROM events
+        ${sessionJoin}
         WHERE 
           site_id = {siteId:Int32}
           AND type = 'performance'
           AND ${dimension} IS NOT NULL 
           AND ${dimension} <> ''
-          ${filterStatement}
+          ${rowFilterStatement}
           ${timeStatement}
         GROUP BY ${dimension}
     )
@@ -150,13 +160,13 @@ export const buildPerformanceByDimensionQuery = (
 
   if (isCountQuery) {
     return `
-    WITH ${baseCteQuery}
+    WITH ${filteredSessionsCTE ? `${filteredSessionsCTE},` : ""} ${baseCteQuery}
     SELECT COUNT(DISTINCT ${dimension}) as totalCount FROM PerformanceStats;
     `;
   }
 
   return `
-  WITH ${baseCteQuery}
+  WITH ${filteredSessionsCTE ? `${filteredSessionsCTE},` : ""} ${baseCteQuery}
   SELECT
       ${dimension},
       event_count,
@@ -184,7 +194,8 @@ export const buildPerformanceByDimensionQuery = (
       ttfb_p50,
       ttfb_p75,
       ttfb_p90,
-      ttfb_p99
+      ttfb_p99,
+      ${WEB_VITAL_RATING_COLUMNS.join(",\n      ")}
   FROM PerformanceStats
   ${orderByStatement}
   ${limitStatement}

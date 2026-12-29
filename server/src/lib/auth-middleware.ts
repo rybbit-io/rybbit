@@ -1,19 +1,52 @@
-import { FastifyRequest, FastifyReply } from "fastify";
+import { FastifyRequest, FastifyReply, type RouteOptions } from "fastify";
+import { PERMISSIONS, roleHasPermission, type OrgRole, type Permission } from "@rybbit/shared";
 import {
   getSessionFromReq,
   checkApiKey,
-  getUserHasAccessToSite,
-  getUserHasAdminAccessToSite,
-  getUserHasAccessToSitePublic,
   getIsUserAdmin,
-  getUserIsInOrg,
+  getSiteIsPubliclyReadable,
+  getUserOrgRole,
+  getUserSiteRole,
   type BearerAuthResult,
 } from "./auth-utils.js";
 import { hasScope, scopeToString, type ScopeRequirement } from "./scopes.js";
-import { resolveNumericSiteId } from "../utils.js";
-import { db } from "../db/postgres/postgres.js";
+import { siteConfig } from "./siteConfig.js";
 
 type AuthMiddleware = (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
+
+/**
+ * Who may call a route. Every /api route declares one in `config.access`;
+ * {@link assertRouteAccessDeclared} refuses to register a route without it.
+ * - a permission on a site (:siteId) or organization (:organizationId),
+ *   enforced by {@link requireSitePermission} / {@link requireOrgPermission}
+ * - "authenticated": any signed-in user or credential (user-level surfaces)
+ * - "system-admin": Better Auth system admins only
+ * - "public": no guard — tracking, webhooks, signed links, and handlers that
+ *   authenticate the caller themselves
+ */
+export type RouteAccess =
+  | { level: "site"; permission: Permission; allowPublic: boolean }
+  | { level: "org"; permission: Permission }
+  | "authenticated"
+  | "system-admin"
+  | "public";
+
+declare module "fastify" {
+  interface FastifyContextConfig {
+    access?: RouteAccess;
+  }
+}
+
+/** onRoute hook: a route that doesn't say who may call it never registers. */
+export function assertRouteAccessDeclared(route: RouteOptions): void {
+  const access = (route.config as { access?: RouteAccess } | undefined)?.access;
+  if (!access) {
+    throw new Error(`Route ${route.method} ${route.url} does not declare config.access`);
+  }
+  if (typeof access === "object" && !(access.permission in PERMISSIONS)) {
+    throw new Error(`Route ${route.method} ${route.url} declares unknown permission "${access.permission}"`);
+  }
+}
 
 /**
  * Scope requirement for a route. Scopes constrain BEARER credentials only —
@@ -21,17 +54,25 @@ type AuthMiddleware = (request: FastifyRequest, reply: FastifyReply) => Promise<
  * of each guard, which sessions never reach).
  * - a ScopeRequirement: the bearer credential must grant it (null statements =
  *   legacy/unrestricted credentials always pass; write implies read).
- * - "deny-scoped": scoped credentials are rejected outright; unrestricted
- *   credentials and sessions pass. For surfaces with no taxonomy resource
- *   (account settings, billing). Organization-owned keys are also rejected
- *   here — these surfaces are inherently user-centric.
+ * - "deny-scoped": scoped credentials are rejected outright; sessions and
+ *   unrestricted personal API keys pass. For surfaces with no taxonomy
+ *   resource (account settings, billing, key minting). Organization-owned keys
+ *   are also rejected here — these surfaces are inherently user-centric — and
+ *   so is every OAuth token: an OAuth grant with no custom scopes parses as
+ *   unrestricted, and a third-party client must not be able to turn one
+ *   consent click into a permanent key or a billing change.
  * - undefined: route is scope-exempt; any valid bearer credential passes.
  */
 export type RouteScope = ScopeRequirement | "deny-scoped";
 
+/** Whether a bearer credential may act on the session-only ("deny-scoped") surfaces. */
+export const isSessionEquivalentBearer = (
+  result: Pick<BearerAuthResult, "statements" | "organizationId" | "oauth">
+): boolean => result.statements === null && !result.organizationId && !result.oauth;
+
 const bearerScopeOk = (result: BearerAuthResult, scope?: RouteScope): boolean => {
   if (!scope) return true;
-  if (scope === "deny-scoped") return result.statements === null && !result.organizationId;
+  if (scope === "deny-scoped") return isSessionEquivalentBearer(result);
   return hasScope(result.statements, scope);
 };
 
@@ -51,11 +92,73 @@ const getOrganizationIdFromParams = (request: FastifyRequest): string | undefine
   return params?.organizationId;
 };
 
+/**
+ * Report the remaining budget on every bearer-authenticated response, not just
+ * on rejections — a client can only pace itself if it can see the budget before
+ * it runs out. `RateLimit-*` describes whichever tier is closest to exhaustion
+ * (per the IETF draft); the per-tier `X-RateLimit-*` headers always describe
+ * both, so a client never has to guess which one it just read.
+ */
+const applyRateLimitHeaders = (reply: FastifyReply, apiKeyResult: BearerAuthResult) => {
+  const limit = apiKeyResult.rateLimit;
+  if (!limit) {
+    return;
+  }
+
+  reply.header("X-RateLimit-Burst-Limit", limit.burstLimit);
+  reply.header("X-RateLimit-Burst-Remaining", limit.burstRemaining);
+  reply.header("X-RateLimit-Burst-Reset", limit.burstResetSeconds);
+
+  const dailyEnabled = limit.dailyLimit > 0;
+  if (dailyEnabled) {
+    reply.header("X-RateLimit-Daily-Limit", limit.dailyLimit);
+    reply.header("X-RateLimit-Daily-Remaining", limit.dailyRemaining);
+    reply.header("X-RateLimit-Daily-Reset", limit.dailyResetSeconds);
+  }
+
+  // When the limiter named a binding tier, report that one — otherwise a
+  // request denied on the daily quota (both tiers at zero, so neither ratio is
+  // smaller) would advertise a 10-second reset next to a Retry-After of hours.
+  const dailyIsTighter = limit.scope
+    ? limit.scope === "daily"
+    : dailyEnabled && limit.dailyRemaining / limit.dailyLimit < limit.burstRemaining / limit.burstLimit;
+  reply.header("RateLimit-Limit", dailyIsTighter ? limit.dailyLimit : limit.burstLimit);
+  reply.header("RateLimit-Remaining", dailyIsTighter ? limit.dailyRemaining : limit.burstRemaining);
+  reply.header("RateLimit-Reset", dailyIsTighter ? limit.dailyResetSeconds : limit.burstResetSeconds);
+};
+
+const sendRateLimited = (reply: FastifyReply, apiKeyResult: BearerAuthResult) => {
+  const limit = apiKeyResult.rateLimit;
+  applyRateLimitHeaders(reply, apiKeyResult);
+  if (limit) {
+    reply.header("Retry-After", limit.retryAfterSeconds);
+  }
+  return reply.status(429).send({
+    error: "Rate limit exceeded",
+    // Naming the tier is the difference between "back off for two seconds" and
+    // "you are done until tomorrow" — a client cannot tell them apart from a
+    // bare 429.
+    ...(limit?.scope
+      ? {
+          scope: limit.scope,
+          limit: limit.scope === "daily" ? limit.dailyLimit : limit.burstLimit,
+          retryAfter: limit.retryAfterSeconds,
+        }
+      : {}),
+  });
+};
+
 // Attach the authenticated bearer principal. User keys become request.user
 // like a session; org keys have no user (handlers that attribute a creator
 // record null) — they set apiKeyOrganizationId instead, which the site-access
 // resolver (getSitesUserHasAccessTo) maps to the org's full site set.
-const attachApiKeyUser = (request: FastifyRequest, apiKeyResult: BearerAuthResult) => {
+const attachApiKeyUser = (request: FastifyRequest, reply: FastifyReply, apiKeyResult: BearerAuthResult) => {
+  applyRateLimitHeaders(reply, apiKeyResult);
+  // Later handlers (e.g. expandSegmentParam) may need to check a scope the
+  // route itself does not require, without re-verifying the credential.
+  request.bearerAuth = true;
+  request.bearerStatements = apiKeyResult.statements;
+  request.bearerSessionEquivalent = isSessionEquivalentBearer(apiKeyResult);
   if (apiKeyResult.userId) {
     request.user = { id: apiKeyResult.userId };
   } else if (apiKeyResult.organizationId) {
@@ -66,18 +169,38 @@ const attachApiKeyUser = (request: FastifyRequest, apiKeyResult: BearerAuthResul
 /**
  * Resolves string site IDs to numeric IDs and updates request params.
  * Should be first in preHandler chain for routes with site params.
+ *
+ * Always leaves `params.siteId` as a canonical decimal integer (or rejects the
+ * request). The access check reads the param with Number() while handlers
+ * parse it themselves (often parseInt), and the two disagree on non-decimal
+ * spellings — the check would approve one site while the handler queried
+ * another.
  */
 export const resolveSiteId: AuthMiddleware = async (request, reply) => {
   const params = request.params as Record<string, string>;
   const siteId = getSiteIdFromParams(request);
 
-  if (siteId && String(siteId).length > 4) {
-    const numericId = await resolveNumericSiteId(siteId);
-    if (!numericId) {
-      return reply.status(404).send({ error: "Site not found" });
-    }
-    params.siteId = String(numericId);
+  if (siteId === undefined) {
+    return;
   }
+
+  // Tracking ids are longer than any numeric id in use and may be all digits,
+  // so try them first.
+  if (siteId.length > 4) {
+    const numericId = await siteConfig.resolveSiteId(siteId);
+    if (numericId !== null) {
+      params.siteId = String(numericId);
+      return;
+    }
+  }
+
+  // Otherwise only a plain decimal id is accepted; the access check below
+  // produces the 404/403 for one that doesn't exist or isn't the caller's.
+  const numericId = Number(siteId);
+  if (!/^\d+$/.test(siteId) || !Number.isSafeInteger(numericId)) {
+    return reply.status(404).send({ error: "Site not found" });
+  }
+  params.siteId = String(numericId);
 };
 
 /**
@@ -99,12 +222,12 @@ export function requireAuth(scope?: RouteScope): AuthMiddleware {
       if (!bearerScopeOk(apiKeyResult, scope)) {
         return sendInsufficientScope(reply, scope!);
       }
-      attachApiKeyUser(request, apiKeyResult);
+      attachApiKeyUser(request, reply, apiKeyResult);
       return;
     }
 
     if (apiKeyResult.rateLimited) {
-      return reply.status(429).send({ error: "Rate limit exceeded" });
+      return sendRateLimited(reply, apiKeyResult);
     }
 
     return reply.status(401).send({ error: "Unauthorized" });
@@ -123,141 +246,82 @@ export const requireAdmin: AuthMiddleware = async (request, reply) => {
   if (session?.user) request.user = session.user;
 };
 
+const sendInsufficientRole = (reply: FastifyReply, permission: Permission) =>
+  reply.status(403).send({ error: "Insufficient role", required: PERMISSIONS[permission].minRole });
+
+export interface SitePermissionOptions {
+  /**
+   * Also admit callers with no role on the site when the site is public or the
+   * request carries its private link key. Only for read permissions.
+   */
+  allowPublic?: boolean;
+}
+
 /**
- * Requires access to site (via session or API key).
+ * Requires a permission on the site named by the :siteId param. The caller's
+ * role on that site — from their membership, their site grants and teams, or
+ * admin authority for org-owned keys and system-admin sessions — must hold the
+ * permission, and a bearer credential must also carry the permission's scope.
  */
-export function requireSiteAccess(scope?: RouteScope): AuthMiddleware {
+export function requireSitePermission(permission: Permission, options: SitePermissionOptions = {}): AuthMiddleware {
+  const scope = PERMISSIONS[permission].scope;
+  // Reads (every viewer permission) may use the short-lived per-worker role
+  // cache; anything a viewer can't do re-reads the role, so revoking access
+  // takes effect immediately for writes and admin actions.
+  const fresh = PERMISSIONS[permission].minRole !== "viewer";
   return async (request, reply) => {
     const siteId = getSiteIdFromParams(request);
     if (!siteId) {
       return reply.status(400).send({ error: "Site ID required" });
     }
 
-    // Check API key first.
+    // Bearer credential first. A key whose role or scope falls short falls
+    // through to the session, so a browser tab holding both still works.
     let scopeDenied = false;
-    const apiKeyResult = await checkApiKey(request, { siteId });
-    if (apiKeyResult.valid) {
+    const apiKeyResult = await checkApiKey(request, { siteId, fresh });
+    if (apiKeyResult.valid && roleHasPermission(apiKeyResult.role, permission)) {
       if (bearerScopeOk(apiKeyResult, scope)) {
-        attachApiKeyUser(request, apiKeyResult);
+        attachApiKeyUser(request, reply, apiKeyResult);
+        request.accessRole = apiKeyResult.role as OrgRole;
         return;
       }
       scopeDenied = true;
     }
 
-    // Check session-based access
-    const hasAccess = await getUserHasAccessToSite(request, siteId);
-    if (hasAccess) {
+    const role = await getUserSiteRole(request, siteId, { fresh });
+    if (roleHasPermission(role, permission)) {
+      const session = await getSessionFromReq(request);
+      if (session?.user) request.user = session.user;
+      request.accessRole = role!;
+      return;
+    }
+
+    if (options.allowPublic && (await getSiteIsPubliclyReadable(request, siteId))) {
       const session = await getSessionFromReq(request);
       if (session?.user) request.user = session.user;
       return;
     }
 
     if (apiKeyResult.rateLimited) {
-      return reply.status(429).send({ error: "Rate limit exceeded" });
+      return sendRateLimited(reply, apiKeyResult);
     }
     if (scopeDenied) {
-      return sendInsufficientScope(reply, scope!);
+      return sendInsufficientScope(reply, scope);
     }
-
+    if (role || (apiKeyResult.valid && apiKeyResult.role)) {
+      return sendInsufficientRole(reply, permission);
+    }
     return reply.status(403).send({ error: "Forbidden" });
   };
 }
 
 /**
- * Requires admin/owner access to site.
+ * Requires a permission in the organization named by the :organizationId
+ * param, held by the caller's organization role (system-admin sessions act as
+ * admin in every organization); bearer credentials also need the scope.
  */
-export function requireSiteAdminAccess(scope?: RouteScope): AuthMiddleware {
-  return async (request, reply) => {
-    const siteId = getSiteIdFromParams(request);
-    if (!siteId) {
-      return reply.status(400).send({ error: "Site ID required" });
-    }
-
-    // Check API key with admin/owner role first.
-    let scopeDenied = false;
-    const apiKeyResult = await checkApiKey(request, { siteId });
-    if (apiKeyResult.valid && (apiKeyResult.role === "admin" || apiKeyResult.role === "owner")) {
-      if (bearerScopeOk(apiKeyResult, scope)) {
-        attachApiKeyUser(request, apiKeyResult);
-        return;
-      }
-      scopeDenied = true;
-    }
-
-    // Better Auth system admins have account-wide authority and do not need
-    // an admin/owner membership in the organization that owns the site.
-    const isSystemAdmin = await getIsUserAdmin(request);
-    if (isSystemAdmin) {
-      const session = await getSessionFromReq(request);
-      if (session?.user) request.user = session.user;
-      return;
-    }
-
-    // Check session-based admin access
-    const hasAdminAccess = await getUserHasAdminAccessToSite(request, siteId);
-    if (hasAdminAccess) {
-      const session = await getSessionFromReq(request);
-      if (session?.user) request.user = session.user;
-      return;
-    }
-
-    if (apiKeyResult.rateLimited) {
-      return reply.status(429).send({ error: "Rate limit exceeded" });
-    }
-    if (scopeDenied) {
-      return sendInsufficientScope(reply, scope!);
-    }
-
-    return reply.status(403).send({ error: "Forbidden" });
-  };
-}
-
-/**
- * Allows public site access, private key, or authenticated access.
- */
-export function allowPublicSiteAccess(scope?: RouteScope): AuthMiddleware {
-  const requirement = scope && scope !== "deny-scoped" ? scope : undefined;
-  return async (request, reply) => {
-    const siteId = getSiteIdFromParams(request);
-    if (!siteId) {
-      return reply.status(400).send({ error: "Site ID required" });
-    }
-
-    let scopeDenied = false;
-    const apiKeyResult = await checkApiKey(request, { siteId });
-    if (apiKeyResult.valid) {
-      if (bearerScopeOk(apiKeyResult, scope)) {
-        attachApiKeyUser(request, apiKeyResult);
-        return;
-      }
-      scopeDenied = true;
-    }
-
-    // Public/private-link/session access. The scope threads into this helper's
-    // own bearer fallback; a public site stays readable regardless (anonymous
-    // baseline).
-    const hasAccess = await getUserHasAccessToSitePublic(request, siteId, requirement);
-    if (hasAccess) {
-      const session = await getSessionFromReq(request);
-      if (session?.user) request.user = session.user;
-      return;
-    }
-
-    if (apiKeyResult.rateLimited) {
-      return reply.status(429).send({ error: "Rate limit exceeded" });
-    }
-    if (scopeDenied) {
-      return sendInsufficientScope(reply, scope!);
-    }
-
-    return reply.status(403).send({ error: "Forbidden" });
-  };
-}
-
-/**
- * Requires membership in organization.
- */
-export function requireOrgMember(scope?: RouteScope): AuthMiddleware {
+export function requireOrgPermission(permission: Permission): AuthMiddleware {
+  const scope = PERMISSIONS[permission].scope;
   return async (request, reply) => {
     const params = request.params as Record<string, string>;
     const organizationId = params.organizationId;
@@ -268,83 +332,44 @@ export function requireOrgMember(scope?: RouteScope): AuthMiddleware {
 
     let scopeDenied = false;
     const apiKeyResult = await checkApiKey(request, { organizationId });
-    if (apiKeyResult.valid) {
+    if (apiKeyResult.valid && roleHasPermission(apiKeyResult.role, permission)) {
       if (bearerScopeOk(apiKeyResult, scope)) {
-        attachApiKeyUser(request, apiKeyResult);
+        attachApiKeyUser(request, reply, apiKeyResult);
+        request.accessRole = apiKeyResult.role as OrgRole;
         return;
       }
       scopeDenied = true;
     }
 
-    const isMember = await getUserIsInOrg(request, organizationId);
-    if (isMember) {
-      const session = await getSessionFromReq(request);
-      if (session?.user) request.user = session.user;
-      return;
-    }
-
-    if (apiKeyResult.rateLimited) {
-      return reply.status(429).send({ error: "Rate limit exceeded" });
-    }
-    if (scopeDenied) {
-      return sendInsufficientScope(reply, scope!);
-    }
-
-    return reply.status(403).send({ error: "Forbidden" });
-  };
-}
-
-/**
- * Requires org admin/owner access via session or API key.
- * Extracts organizationId from request params (orgId).
- * Use for endpoints that create resources in an org (like addSite).
- */
-export function requireOrgAdminFromParams(scope?: RouteScope): AuthMiddleware {
-  return async (request, reply) => {
-    const params = request.params as Record<string, string>;
-    const organizationId = params.organizationId;
-
-    if (!organizationId) {
-      return reply.status(400).send({ error: "Organization ID required in path" });
-    }
-
-    // Check API key first - must have admin/owner role
-    let scopeDenied = false;
-    const apiKeyResult = await checkApiKey(request, { organizationId });
-    if (apiKeyResult.valid && (apiKeyResult.role === "admin" || apiKeyResult.role === "owner")) {
-      if (bearerScopeOk(apiKeyResult, scope)) {
-        attachApiKeyUser(request, apiKeyResult);
-        return;
-      }
-      scopeDenied = true;
-    }
-
-    // Check session-based access - must be admin/owner of org
     const session = await getSessionFromReq(request);
-    if (!session?.user?.id) {
+    if (session?.user?.id) {
+      const role = await getUserOrgRole(request, organizationId);
+      if (roleHasPermission(role, permission)) {
+        request.user = session.user;
+        request.accessRole = role!;
+        return;
+      }
       if (apiKeyResult.rateLimited) {
-        return reply.status(429).send({ error: "Rate limit exceeded" });
+        return sendRateLimited(reply, apiKeyResult);
       }
       if (scopeDenied) {
-        return sendInsufficientScope(reply, scope!);
+        return sendInsufficientScope(reply, scope);
       }
-      return reply.status(401).send({ error: "Unauthorized" });
-    }
-
-    // Check org membership and role
-    const member = await db.query.member.findFirst({
-      where: (member, { and, eq }) =>
-        and(eq(member.userId, session.user.id), eq(member.organizationId, organizationId)),
-    });
-
-    if (!member) {
+      if (role) {
+        return sendInsufficientRole(reply, permission);
+      }
       return reply.status(403).send({ error: "You are not a member of this organization" });
     }
 
-    if (member.role !== "admin" && member.role !== "owner") {
-      return reply.status(403).send({ error: "You must be an admin or owner" });
+    if (apiKeyResult.rateLimited) {
+      return sendRateLimited(reply, apiKeyResult);
     }
-
-    request.user = session.user;
+    if (scopeDenied) {
+      return sendInsufficientScope(reply, scope);
+    }
+    if (apiKeyResult.valid) {
+      return sendInsufficientRole(reply, permission);
+    }
+    return reply.status(401).send({ error: "Unauthorized" });
   };
 }

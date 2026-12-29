@@ -1,3 +1,4 @@
+import { isClickHouseDateTime, toClickHouseDateTime } from "../../../db/clickhouse/dateTime.js";
 import { clearSelfReferrer, getAllUrlParams } from "../../tracker/utils.js";
 import { getChannel } from "../../tracker/getChannel.js";
 import { RybbitEvent } from "./rybbit.js";
@@ -33,9 +34,9 @@ export class UmamiImportMapper {
       return UmamiImportMapper.browserMap[key] ?? browser;
     });
 
+  private static readonly windowsVersionRegex = /^windows (\d+(?:\.\d+)?|xp|vista|me)$/i;
+
   private static readonly osMap: Record<string, string> = {
-    "windows 10": "Windows",
-    "windows 7": "Windows",
     "windows server 2003": "Windows",
     "mac os": "macOS",
     ios: "iOS",
@@ -48,6 +49,7 @@ export class UmamiImportMapper {
     .string()
     .max(25)
     .transform(os => {
+      if (UmamiImportMapper.windowsVersionRegex.test(os)) return "Windows";
       const key = os.toLowerCase();
       return UmamiImportMapper.osMap[key] ?? os;
     });
@@ -104,15 +106,21 @@ export class UmamiImportMapper {
     event_type: z.enum(["1", "2"]),
     event_name: z.string().max(256),
     distinct_id: z.string().max(64),
-    created_at: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01]) ([01]\d|2[0-3]):([0-5]\d):([0-5]\d)$/),
+    created_at: z
+      .string()
+      .regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01]) ([01]\d|2[0-3]):([0-5]\d):([0-5]\d)$/)
+      // The regex accepts 2024-02-31; a row that is not a real instant is
+      // dropped here instead of failing the whole batch at serialisation.
+      .refine(isClickHouseDateTime),
   });
 
   static readonly umamiEventKeyOnlySchema = deriveKeyOnlySchema(UmamiImportMapper.umamiEventSchema);
 
   // Match case-insensitively like osMap does — raw umami exports vary in casing.
   private static deriveOsVersion(rawOs: string): string {
-    const key = rawOs.toLowerCase();
-    return key === "windows 10" ? "10" : key === "windows 7" ? "7" : "";
+    const version = UmamiImportMapper.windowsVersionRegex.exec(rawOs)?.[1] ?? "";
+    const lower = version.toLowerCase();
+    return lower === "xp" ? "XP" : lower === "vista" ? "Vista" : lower === "me" ? "ME" : version;
   }
 
   static transform(events: UmamiEvent[], site: number, importId: string): RybbitEvent[] {
@@ -131,7 +139,7 @@ export class UmamiImportMapper {
 
       acc.push({
         site_id: site,
-        timestamp: data.created_at,
+        timestamp: toClickHouseDateTime(data.created_at),
         session_id: data.session_id,
         user_id: data.distinct_id,
         hostname: data.hostname,

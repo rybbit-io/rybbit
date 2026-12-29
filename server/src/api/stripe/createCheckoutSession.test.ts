@@ -1,15 +1,22 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  appsumoCreditFor: vi.fn(),
   customersCreate: vi.fn(),
   checkoutSessionsCreate: vi.fn(),
+  subscriptionsList: vi.fn(),
 }));
 
 vi.mock("../../lib/stripe.js", () => ({
   stripe: {
     customers: { create: mocks.customersCreate },
     checkout: { sessions: { create: mocks.checkoutSessionsCreate } },
+    subscriptions: { list: mocks.subscriptionsList },
   },
+}));
+
+vi.mock("../../lib/appsumoCredit.js", () => ({
+  appsumoCreditFor: mocks.appsumoCreditFor,
 }));
 
 // Real Drizzle queries against PGlite so the inline membership check — the SOLE
@@ -24,12 +31,13 @@ vi.mock("../../db/postgres/postgres.js", async () => {
 });
 
 import { sql } from "../../db/postgres/postgres.js";
+import { invalidateStripeSubscriptionCache } from "../../lib/subscriptionUtils.js";
 import { createCheckoutSession } from "./createCheckoutSession.js";
 
 const DDL = `
 CREATE TABLE "organization" ("id" text PRIMARY KEY, "name" text NOT NULL, "slug" text, "createdAt" timestamp DEFAULT now(), "stripeCustomerId" text);
 CREATE TABLE "user" ("id" text PRIMARY KEY, "name" text, "email" text, "createdAt" timestamp DEFAULT now());
-CREATE TABLE "member" ("id" text PRIMARY KEY, "organizationId" text NOT NULL, "userId" text NOT NULL, "role" text NOT NULL, "createdAt" timestamp DEFAULT now());
+CREATE TABLE "member" ("id" text PRIMARY KEY, "organizationId" text NOT NULL, "userId" text NOT NULL, "role" text NOT NULL, "createdAt" timestamp DEFAULT now(), "has_restricted_site_access" boolean NOT NULL DEFAULT false);
 `;
 
 function replyStub() {
@@ -78,6 +86,112 @@ beforeEach(async () => {
   `);
   mocks.customersCreate.mockResolvedValue({ id: "cus_new" });
   mocks.checkoutSessionsCreate.mockResolvedValue({ client_secret: "cs_secret_123" });
+  mocks.subscriptionsList.mockResolvedValue({ data: [] });
+  mocks.appsumoCreditFor.mockResolvedValue(null);
+  invalidateStripeSubscriptionCache("cus_1");
+});
+
+describe("createCheckoutSession — AppSumo credit", () => {
+  it("applies the AppSumo credit coupon in place of promotion codes", async () => {
+    mocks.appsumoCreditFor.mockResolvedValue({ couponId: "appsumo-credit-t2-1900", amountUsd: 19 });
+    const reply = replyStub();
+
+    await createCheckoutSession(requestStub("u_owner", validBody), reply);
+
+    expect(reply.statusCode).toBe(200);
+    expect(mocks.appsumoCreditFor).toHaveBeenCalledWith("org_1", "price_pro");
+    const params = mocks.checkoutSessionsCreate.mock.calls[0][0];
+    expect(params.discounts).toEqual([{ coupon: "appsumo-credit-t2-1900" }]);
+    // Stripe rejects a session that sets both
+    expect(params).not.toHaveProperty("allow_promotion_codes");
+  });
+
+  it("allows promotion codes when there is no credit", async () => {
+    const reply = replyStub();
+
+    await createCheckoutSession(requestStub("u_owner", validBody), reply);
+
+    const params = mocks.checkoutSessionsCreate.mock.calls[0][0];
+    expect(params.allow_promotion_codes).toBe(true);
+    expect(params).not.toHaveProperty("discounts");
+  });
+
+  it("fails the checkout when the license can't be read", async () => {
+    mocks.appsumoCreditFor.mockRejectedValue(new Error("db down"));
+    const reply = replyStub();
+    const request = requestStub("u_owner", validBody);
+    request.log = { error: vi.fn() };
+
+    await createCheckoutSession(request, reply);
+
+    expect(reply.statusCode).toBe(500);
+    expect(mocks.checkoutSessionsCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe("createCheckoutSession — one trial per organization", () => {
+  it("charges a returning customer straight away instead of starting another trial", async () => {
+    mocks.subscriptionsList.mockResolvedValue({ data: [{ id: "sub_old", status: "canceled" }] });
+    const reply = replyStub();
+
+    await createCheckoutSession(requestStub("u_owner", validBody), reply);
+
+    expect(reply.statusCode).toBe(200);
+    expect(mocks.subscriptionsList).toHaveBeenCalledWith(expect.objectContaining({ customer: "cus_1" }));
+    expect(mocks.checkoutSessionsCreate.mock.calls[0][0]).not.toHaveProperty("subscription_data");
+  });
+
+  it("fails the checkout instead of granting a trial when the customer's history can't be read", async () => {
+    mocks.subscriptionsList.mockRejectedValue(new Error("stripe unavailable"));
+    const reply = replyStub();
+
+    await createCheckoutSession({ ...requestStub("u_owner", validBody), log: { error: vi.fn() } }, reply);
+
+    expect(reply.statusCode).toBe(500);
+    expect(mocks.checkoutSessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it("still offers the trial after an abandoned checkout", async () => {
+    mocks.subscriptionsList.mockResolvedValue({ data: [{ id: "sub_abandoned", status: "incomplete_expired" }] });
+
+    await createCheckoutSession(requestStub("u_owner", validBody), replyStub());
+
+    expect(mocks.checkoutSessionsCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ subscription_data: { trial_period_days: 7 } })
+    );
+  });
+});
+
+describe("createCheckoutSession — existing subscribers", () => {
+  it.each(["active", "trialing"])("refuses a second checkout when the org has a %s subscription", async status => {
+    mocks.subscriptionsList.mockResolvedValue({ data: [{ id: "sub_live", status }] });
+    const reply = replyStub();
+
+    await createCheckoutSession(requestStub("u_owner", validBody), reply);
+
+    expect(reply.statusCode).toBe(409);
+    expect(reply.body.error).toContain("already has an active subscription");
+    expect(mocks.checkoutSessionsCreate).not.toHaveBeenCalled();
+  });
+
+  it("finds an active subscription behind a full page of newer canceled ones", async () => {
+    const canceled = Array.from({ length: 100 }, (_, i) => ({ id: `sub_old_${i}`, status: "canceled" }));
+    mocks.subscriptionsList.mockImplementation(async ({ status }: { status: string }) => ({
+      data: status === "all" ? canceled : status === "active" ? [{ id: "sub_live", status: "active" }] : [],
+    }));
+    const reply = replyStub();
+
+    await createCheckoutSession(requestStub("u_owner", validBody), reply);
+
+    expect(reply.statusCode).toBe(409);
+    expect(mocks.subscriptionsList).toHaveBeenCalledWith(
+      expect.objectContaining({ customer: "cus_1", status: "active" })
+    );
+    expect(mocks.subscriptionsList).toHaveBeenCalledWith(
+      expect.objectContaining({ customer: "cus_1", status: "trialing" })
+    );
+    expect(mocks.checkoutSessionsCreate).not.toHaveBeenCalled();
+  });
 });
 
 describe("createCheckoutSession — authorization", () => {

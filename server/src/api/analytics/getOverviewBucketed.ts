@@ -1,184 +1,75 @@
 import { FilterParams } from "@rybbit/shared";
 import { FastifyReply, FastifyRequest } from "fastify";
-import SqlString from "sqlstring";
-import { validateTimeStatementFillParams } from "./utils/query-validation.js";
-import {
-  getTimeStatement,
-  normalizeDatetimeForClickhouse,
-  TimeBucketToFn,
-  bucketIntervalMap,
-} from "./utils/utils.js";
-import { getFilterStatement } from "./utils/getFilterStatement.js";
+import { resolveTimeWindow } from "./utils/timeWindow.js";
 import { TimeBucket } from "./types.js";
 import { analyticsRoute, runAnalyticsQuery } from "./utils/analyticsQuery.js";
 import { effectiveUserId } from "./utils/effectiveUserId.js";
-
-function getTimeStatementFill(params: FilterParams, bucket: TimeBucket) {
-  const { params: validatedParams, bucket: validatedBucket } = validateTimeStatementFillParams(params, bucket);
-
-  if (validatedParams.start_date && validatedParams.end_date && validatedParams.time_zone) {
-    const { start_date, end_date, time_zone } = validatedParams;
-    return `WITH FILL FROM toTimeZone(
-      toDateTime(${TimeBucketToFn[validatedBucket]}(toDateTime(${SqlString.escape(start_date)}, ${SqlString.escape(
-        time_zone
-      )}))),
-      'UTC'
-      )
-      TO if(
-        toDate(${SqlString.escape(end_date)}) = toDate(now(), ${SqlString.escape(time_zone)}),
-        toTimeZone(now(), 'UTC'),
-        toTimeZone(
-          toDateTime(${TimeBucketToFn[validatedBucket]}(toDateTime(${SqlString.escape(end_date)}, ${SqlString.escape(
-            time_zone
-          )}))) + INTERVAL 1 DAY,
-          'UTC'
-        )
-      ) STEP INTERVAL ${bucketIntervalMap[validatedBucket]}`;
-  }
-  if (validatedParams.start_datetime && validatedParams.end_datetime && validatedParams.time_zone) {
-    const { start_datetime, end_datetime, time_zone } = validatedParams;
-    const normalizedStartDatetime = normalizeDatetimeForClickhouse(start_datetime);
-    const normalizedEndDatetime = normalizeDatetimeForClickhouse(end_datetime);
-    return `WITH FILL FROM toTimeZone(
-      toDateTime(${TimeBucketToFn[validatedBucket]}(toTimeZone(toDateTime(${SqlString.escape(
-        normalizedStartDatetime
-      )}, 'UTC'), ${SqlString.escape(time_zone)}))),
-      'UTC'
-      )
-      TO toTimeZone(
-        toDateTime(${TimeBucketToFn[validatedBucket]}(toTimeZone(toDateTime(${SqlString.escape(
-          normalizedEndDatetime
-        )}, 'UTC'), ${SqlString.escape(time_zone)}))),
-        'UTC'
-      ) STEP INTERVAL ${bucketIntervalMap[validatedBucket]}`;
-  }
-  // For specific past minutes range - convert to exact timestamps for better performance
-  if (validatedParams.past_minutes_start !== undefined && validatedParams.past_minutes_end !== undefined) {
-    const { past_minutes_start: start, past_minutes_end: end } = validatedParams;
-
-    // Calculate exact timestamps in JavaScript to avoid runtime ClickHouse calculations
-    const now = new Date();
-    const startTimestamp = new Date(now.getTime() - start * 60 * 1000);
-    const endTimestamp = new Date(now.getTime() - end * 60 * 1000);
-
-    // Format as YYYY-MM-DD HH:MM:SS without milliseconds for ClickHouse
-    const startIso = startTimestamp.toISOString().slice(0, 19).replace("T", " ");
-    const endIso = endTimestamp.toISOString().slice(0, 19).replace("T", " ");
-
-    return ` WITH FILL
-      FROM ${TimeBucketToFn[validatedBucket]}(toDateTime(${SqlString.escape(startIso)}))
-      TO ${TimeBucketToFn[validatedBucket]}(toDateTime(${SqlString.escape(endIso)})) + INTERVAL 1 ${
-        validatedBucket === "minute"
-          ? "MINUTE"
-          : validatedBucket === "five_minutes"
-            ? "MINUTE"
-            : validatedBucket === "ten_minutes"
-              ? "MINUTE"
-              : validatedBucket === "fifteen_minutes"
-                ? "MINUTE"
-                : validatedBucket === "month"
-                  ? "MONTH"
-                  : validatedBucket === "week"
-                    ? "WEEK"
-                    : validatedBucket === "day"
-                      ? "DAY"
-                      : "HOUR"
-      }
-      STEP INTERVAL ${bucketIntervalMap[validatedBucket]}`;
-  }
-  return "";
-}
+import { buildFilteredSessionsCTE } from "./utils/sessionFilters.js";
 
 export const buildOverviewBucketedQuery = (params: FilterParams<{ bucket: TimeBucket }>, siteId: number) => {
-  const {
-    start_date,
-    end_date,
-    time_zone,
-    bucket = "hour",
-    filters,
-    start_datetime,
-    end_datetime,
-    past_minutes_start,
-    past_minutes_end,
-  } = params;
-  const timeStatement = getTimeStatement(params);
-  const filterStatement = getFilterStatement(filters, siteId, timeStatement);
-  const pastMinutesRange =
-    past_minutes_start !== undefined && past_minutes_end !== undefined
-      ? { start: Number(past_minutes_start), end: Number(past_minutes_end) }
-      : undefined;
+  const { bucket = "hour", filters } = params;
 
-  const isAllTime = !start_date && !end_date && !start_datetime && !end_datetime && !pastMinutesRange;
-  const fillClause = isAllTime ? "" : getTimeStatementFill(params, bucket);
-  const tzEscaped = SqlString.escape(time_zone || "UTC");
+  const window = resolveTimeWindow(params);
+  const timeStatement = window.where();
+  const filteredSessionsCTE = buildFilteredSessionsCTE(filters, siteId, timeStatement);
+  const sessionJoin = filteredSessionsCTE ? "INNER JOIN FilteredSessions USING (session_id)" : "";
+  const fillClause = window.fill(bucket);
 
   return `
 WITH
-AllSessionPageviews AS (
-    SELECT
-        session_id,
-        countIf(type = 'pageview') AS total_pageviews_in_session
-    FROM events
-    WHERE
-        site_id = {siteId:Int32}
-        ${getTimeStatement(params)}
-    GROUP BY session_id
-),
-FilteredSessions AS (
+${filteredSessionsCTE ? `${filteredSessionsCTE},` : ""}
+SessionsWithStats AS (
     SELECT
         session_id,
         MIN(timestamp) AS start_time,
-        MAX(timestamp) AS end_time
+        MAX(timestamp) AS end_time,
+        countIf(type = 'pageview') AS total_pageviews_in_session
     FROM events
+    ${sessionJoin}
     WHERE
         site_id = {siteId:Int32}
-        ${filterStatement}
-        ${getTimeStatement(params)}
+        ${timeStatement}
     GROUP BY session_id
-),
-SessionsWithPageviews AS (
-    SELECT
-        fs.session_id,
-        fs.start_time,
-        fs.end_time,
-        asp.total_pageviews_in_session
-    FROM FilteredSessions fs
-    LEFT JOIN AllSessionPageviews asp ON fs.session_id = asp.session_id
 )
 SELECT
-    session_stats.time AS time,
-    session_stats.sessions,
-    session_stats.pages_per_session,
-    session_stats.bounce_rate * 100 AS bounce_rate,
-    session_stats.session_duration,
-    page_stats.pageviews,
-    page_stats.users
+    -- A bucket can exist on one side only (with no fill, a day that a session
+    -- crossed into but none started on is page-side only). Without nullable
+    -- join results the missing side's key reads as 1970-01-01, so take
+    -- whichever side has the bucket and zero the other side's metrics.
+    coalesce(session_stats.time, page_stats.time) AS time,
+    coalesce(session_stats.sessions, 0) AS sessions,
+    coalesce(session_stats.pages_per_session, 0) AS pages_per_session,
+    coalesce(session_stats.bounce_rate, 0) * 100 AS bounce_rate,
+    coalesce(session_stats.session_duration, 0) AS session_duration,
+    coalesce(page_stats.pageviews, 0) AS pageviews,
+    coalesce(page_stats.users, 0) AS users
 FROM
 (
     SELECT
-         toDateTime(${TimeBucketToFn[bucket]}(toTimeZone(start_time, ${tzEscaped}))) AS time,
+         ${window.bucketed("start_time", bucket)} AS time,
         COUNT() AS sessions,
         AVG(total_pageviews_in_session) AS pages_per_session,
         sumIf(1, total_pageviews_in_session = 1) / COUNT() AS bounce_rate,
         AVG(end_time - start_time) AS session_duration
-    FROM SessionsWithPageviews
+    FROM SessionsWithStats
     GROUP BY time ORDER BY time ${fillClause}
 ) AS session_stats
 FULL JOIN
 (
     SELECT
-        toDateTime(${TimeBucketToFn[bucket]}(toTimeZone(timestamp, ${tzEscaped}))) AS time,
+        ${window.bucketed("timestamp", bucket)} AS time,
         countIf(type = 'pageview') AS pageviews,
         COUNT(DISTINCT ${effectiveUserId()}) AS users
     FROM events
+    ${sessionJoin}
     WHERE
         site_id = {siteId:Int32}
-        ${filterStatement}
-        ${getTimeStatement(params)}
+        ${timeStatement}
     GROUP BY time ORDER BY time ${fillClause}
 ) AS page_stats
-USING time
-ORDER BY time`;
+ON session_stats.time = page_stats.time
+ORDER BY time
+SETTINGS join_use_nulls = 1`;
 };
 
 type getOverviewBucketed = { time: string; pageviews: number }[];

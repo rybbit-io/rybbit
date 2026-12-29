@@ -3,7 +3,6 @@ import dotenv from "dotenv";
 dotenv.config();
 
 export const IS_CLOUD = process.env.CLOUD === "true";
-export const DEPLOYMENT = process.env.DEPLOYMENT;
 export const DISABLE_SIGNUP = process.env.DISABLE_SIGNUP === "true";
 export const DISABLE_TELEMETRY = process.env.DISABLE_TELEMETRY === "true";
 export const LITE_DASHBOARD = process.env.LITE_DASHBOARD === "true";
@@ -15,6 +14,12 @@ export const MAPBOX_TOKEN = process.env.MAPBOX_TOKEN;
 // export const TRIAL_EVENT_LIMIT = 100000;
 
 export const DEFAULT_EVENT_LIMIT = 3_000;
+
+// Rybbit Cloud stopped offering the free plan on this date. Sites created before it keep
+// the legacy free tier (DEFAULT_EVENT_LIMIT); sites created on or after it collect nothing
+// until their organization starts a trial or paid plan. Compared against the "YYYY-MM-DD"
+// prefix of sites.created_at.
+export const FREE_PLAN_CUTOFF_DATE = "2026-02-13";
 
 // Event types that count toward an organization's monthly usage limit.
 // Keep in sync with billing/usage docs; used by the usage cron and per-site usage endpoint.
@@ -37,10 +42,26 @@ export const BASIC_MEMBER_LIMIT = 1;
 export const STANDARD_SITE_LIMIT = 5;
 export const STANDARD_MEMBER_LIMIT = 3;
 
-// API key rate limits per plan (requests per window)
-export const API_RATE_LIMIT_WINDOW = 60_000; // 1 minute
-export const STANDARD_API_RATE_LIMIT = 20; // 20 req/min
-export const PRO_API_RATE_LIMIT = 200; // 200 req/min
+// API rate limits. Two tiers with distinct jobs:
+//
+//   burst — identical for every plan, because this is the infrastructure guard.
+//           It bounds instantaneous request rate per credential owner so no
+//           single caller can stampede ClickHouse. A full bucket drains in one
+//           spike; it then refills continuously at capacity/window (5 req/s).
+//   daily — the plan lever, on a UTC calendar day so it resets predictably and
+//           reads like the monthly event quota users already understand.
+//
+// Enforced per *owner* (the organization for org keys, the user for user keys),
+// not per key, so minting extra keys cannot multiply an org's budget.
+export const API_BURST_LIMIT = 50; // 50 requests
+export const API_BURST_WINDOW_MS = 10_000; // per 10s => 5 req/s sustained, 50 in one spike
+export const STANDARD_API_DAILY_LIMIT = 5_000;
+export const PRO_API_DAILY_LIMIT = 25_000;
+
+// Count usage and report what would have been blocked, but let every request
+// through. Deploy in this mode first to size the daily limits against real
+// traffic before they start rejecting anyone.
+export const API_RATE_LIMIT_OBSERVE_ONLY = process.env.API_RATE_LIMIT_OBSERVE_ONLY === "true";
 
 // Maximum number of API keys per owner (a user or an organization)
 export const STANDARD_API_KEY_LIMIT = 5;
@@ -67,15 +88,7 @@ export const APPSUMO_MEMBER_LIMITS: Record<string, number | null> = {
 };
 
 // AppSumo tier limits (lifetime plans with standard features)
-export const APPSUMO_TIER_LIMITS = {
-  "1": 20_000,
-  "2": 100_000,
-  "3": 250_000,
-  "4": 500_000,
-  "5": 1_000_000,
-  "6": 2_000_000,
-  "7": 3_000_000,
-} as const;
+export { APPSUMO_TIER_LIMITS } from "@rybbit/shared";
 
 // Monthly session replay limits per AppSumo tier (0 = replays not included)
 export const APPSUMO_REPLAY_LIMITS: Record<string, number> = {

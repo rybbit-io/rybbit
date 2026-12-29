@@ -2,12 +2,11 @@ import { FilterParams } from "@rybbit/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TimeBucket } from "../types.js";
 import {
-  getLiteFillClause,
   getLiteSessionFilter,
-  getLiteTimeStatement,
+  hasLiteDatetimeRange,
   hasLiteFilters,
+  hasLiteRealtimeRange,
   liteBucket,
-  wrapLiteLikeValue,
 } from "./utils.js";
 
 vi.mock("../../../db/postgres/postgres.js", () => ({
@@ -139,11 +138,6 @@ describe("getLiteSessionFilter", () => {
       });
     });
 
-    it("should not parenthesize single values", () => {
-      const result = getLiteSessionFilter(filtersOf([{ parameter: "country", type: "equals", value: ["US"] }]));
-      expect(result.sql).toBe("AND country = 'US'");
-    });
-
     it("should AND-join separate filters", () => {
       const result = getLiteSessionFilter(
         filtersOf([
@@ -168,6 +162,11 @@ describe("getLiteSessionFilter", () => {
       expect(result.sql).toBe("AND browser LIKE '%O\\'Brien%'");
     });
 
+    it("should keep LIKE wildcards literal in exact matches", () => {
+      const result = getLiteSessionFilter(filtersOf([{ parameter: "country", type: "equals", value: ["50%"] }]));
+      expect(result.sql).toBe("AND country = '50%'");
+    });
+
     it("should stringify numeric values", () => {
       const result = getLiteSessionFilter(filtersOf([{ parameter: "country", type: "equals", value: [42] }]));
       expect(result.sql).toBe("AND country = '42'");
@@ -175,108 +174,39 @@ describe("getLiteSessionFilter", () => {
   });
 });
 
-describe("getLiteTimeStatement", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("should build a timezone-aware day range against the given column", () => {
-    const result = getLiteTimeStatement(
-      { start_date: "2024-01-01", end_date: "2024-01-31", time_zone: "America/New_York" },
-      "event_hour"
-    );
-
-    expect(normalize(result)).toBe(
-      normalize(`AND event_hour >= toTimeZone(
-        toStartOfDay(toDateTime('2024-01-01', 'America/New_York')),
-        'UTC'
-      )
-      AND event_hour < if(
-        toDate('2024-01-31') = toDate(now(), 'America/New_York'),
-        toTimeZone(now(), 'UTC'),
-        toTimeZone(
-          toStartOfDay(toDateTime('2024-01-31', 'America/New_York')) + INTERVAL 1 DAY,
-          'UTC'
-        )
-      )`)
-    );
-  });
-
-  it("should default a missing time_zone to UTC", () => {
-    const result = getLiteTimeStatement(params({ start_date: "2024-01-01", end_date: "2024-01-31" }), "event_hour");
-    expect(result).toContain("toDateTime('2024-01-01', 'UTC')");
-    expect(result).not.toBe("");
-  });
-
-  it("should compute exact timestamps for past minutes", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2024-06-15T12:00:00Z"));
-
-    const result = getLiteTimeStatement(params({ past_minutes_start: 120, past_minutes_end: 0 }), "start_time");
-
-    expect(result).toBe(
-      "AND start_time > toDateTime('2024-06-15 10:00:00') AND start_time <= toDateTime('2024-06-15 12:00:00')"
-    );
-  });
-
-  it("should return empty string with no time params", () => {
-    expect(getLiteTimeStatement(params({}), "event_hour")).toBe("");
-  });
-
-  it("should return empty string when only one date bound is provided", () => {
-    expect(getLiteTimeStatement(params({ start_date: "2024-01-01" }), "event_hour")).toBe("");
+describe("hasLiteDatetimeRange", () => {
+  // The hourly rollups can't answer a sub-hour question, so a datetime range
+  // sends the request to the raw-events endpoints. Both the lite time statement
+  // and the lite fill used to ignore these params outright, answering with
+  // all-time data and a 200.
+  it("should be true only when both datetime bounds are present", () => {
+    expect(
+      hasLiteDatetimeRange(params({ start_datetime: "2024-01-01 10:30:00", end_datetime: "2024-01-01 14:45:00" }))
+    ).toBe(true);
+    expect(hasLiteDatetimeRange(params({ start_datetime: "2024-01-01 10:30:00" }))).toBe(false);
+    expect(hasLiteDatetimeRange(params({ end_datetime: "2024-01-01 14:45:00" }))).toBe(false);
+    expect(hasLiteDatetimeRange(params({ start_date: "2024-01-01", end_date: "2024-01-31" }))).toBe(false);
+    expect(hasLiteDatetimeRange(params({}))).toBe(false);
   });
 });
 
-describe("getLiteFillClause", () => {
-  afterEach(() => {
-    vi.useRealTimers();
+describe("hasLiteRealtimeRange", () => {
+  it.each([
+    [5, 0, true],
+    [30, 0, true],
+    [120, 0, true],
+    [240, 120, true],
+    [121, 0, false],
+    [1440, 0, false],
+    [2880, 1440, false],
+  ])("uses the window length for %i to %i minutes ago", (start, end, expected) => {
+    expect(hasLiteRealtimeRange(params({ past_minutes_start: start, past_minutes_end: end }))).toBe(expected);
   });
 
-  it("should build a date-range fill clause with the bucket fn and interval", () => {
-    const result = getLiteFillClause(
-      params({ start_date: "2024-01-01", end_date: "2024-01-31", time_zone: "UTC" }),
-      "day"
-    );
-
-    expect(normalize(result)).toBe(
-      normalize(`WITH FILL FROM toTimeZone(
-        toDateTime(toStartOfDay(toDateTime('2024-01-01', 'UTC'))),
-        'UTC'
-      )
-      TO if(
-        toDate('2024-01-31') = toDate(now(), 'UTC'),
-        toTimeZone(now(), 'UTC'),
-        toTimeZone(
-          toDateTime(toStartOfDay(toDateTime('2024-01-31', 'UTC'))) + INTERVAL 1 DAY,
-          'UTC'
-        )
-      ) STEP INTERVAL 1 DAY`)
-    );
-  });
-
-  it("should default a missing time_zone to UTC", () => {
-    const result = getLiteFillClause(params({ start_date: "2024-01-01", end_date: "2024-01-31" }), "hour");
-    expect(result).toContain("toDateTime('2024-01-01', 'UTC')");
-    expect(result).toContain("toStartOfHour");
-    expect(result).toContain("STEP INTERVAL 1 HOUR");
-  });
-
-  it("should build a past-minutes fill clause with exact timestamps", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2024-06-15T12:00:00Z"));
-
-    const result = getLiteFillClause(params({ past_minutes_start: 120, past_minutes_end: 0 }), "hour");
-
-    expect(normalize(result)).toBe(
-      normalize(`WITH FILL FROM toStartOfHour(toDateTime('2024-06-15 10:00:00'))
-        TO toStartOfHour(toDateTime('2024-06-15 12:00:00')) + INTERVAL 1 HOUR
-        STEP INTERVAL 1 HOUR`)
-    );
-  });
-
-  it("should return empty string with no time params", () => {
-    expect(getLiteFillClause(params({}), "hour")).toBe("");
+  it("accepts wire strings without treating missing bounds as realtime", () => {
+    expect(hasLiteRealtimeRange({ past_minutes_start: "60", past_minutes_end: "30" })).toBe(true);
+    expect(hasLiteRealtimeRange(params({ past_minutes_start: 30 }))).toBe(false);
+    expect(hasLiteRealtimeRange(params({}))).toBe(false);
   });
 });
 
@@ -295,43 +225,6 @@ describe("liteBucket", () => {
     for (const bucket of ["hour", "day", "week", "month", "year"] as TimeBucket[]) {
       expect(liteBucket(bucket)).toBe(bucket);
     }
-  });
-});
-
-describe("wrapLiteLikeValue", () => {
-  it("should wrap contains and not_contains with both wildcards", () => {
-    expect(wrapLiteLikeValue("contains", "blog")).toBe("%blog%");
-    expect(wrapLiteLikeValue("not_contains", "blog")).toBe("%blog%");
-  });
-
-  it("should append a wildcard for starts_with", () => {
-    expect(wrapLiteLikeValue("starts_with", "app.")).toBe("app.%");
-  });
-
-  it("should prepend a wildcard for ends_with", () => {
-    expect(wrapLiteLikeValue("ends_with", ".dev")).toBe("%.dev");
-  });
-
-  it("should pass other types through unwrapped", () => {
-    expect(wrapLiteLikeValue("equals", "US")).toBe("US");
-    expect(wrapLiteLikeValue("not_equals", "US")).toBe("US");
-  });
-
-  it("should stringify numbers", () => {
-    expect(wrapLiteLikeValue("contains", 42)).toBe("%42%");
-  });
-
-  it("should escape % and _ in user values so they match literally", () => {
-    expect(wrapLiteLikeValue("contains", "50%")).toBe("%50\\%%");
-    expect(wrapLiteLikeValue("starts_with", "a_b")).toBe("a\\_b%");
-  });
-
-  it("should escape backslashes in user values", () => {
-    expect(wrapLiteLikeValue("ends_with", "C:\\temp")).toBe("%C:\\\\temp");
-  });
-
-  it("should not escape values for non-LIKE types", () => {
-    expect(wrapLiteLikeValue("equals", "50%")).toBe("50%");
   });
 });
 

@@ -1,7 +1,6 @@
 import type { AutocaptureTargetType } from "../../../lib/events";
 import { authedFetch } from "../../utils";
-import { CommonApiParams, PaginationParams, toQueryParams } from "./types";
-import type { GetSessionsResponse } from "./sessions";
+import { CommonApiParams, PaginationParams } from "./types";
 
 // Funnel step types: page paths, custom events, and autocaptured event types
 export type FunnelStepType = "page" | "event" | AutocaptureTargetType;
@@ -61,8 +60,27 @@ export interface SavedFunnel {
   steps: FunnelStep[];
   createdAt: string;
   updatedAt: string;
-  conversionRate: number | null;
-  totalVisitors: number | null;
+}
+
+// One saved funnel over one period, from GET /sites/:site/funnels/summary
+export interface FunnelSummary {
+  funnel_id: number;
+  steps: {
+    sessions: number;
+    // Median time from reaching this step to reaching the next; null on the
+    // last step and when nobody continued
+    median_seconds_to_next: number | null;
+  }[];
+  // Median time from the first step to the last
+  median_seconds_to_convert: number | null;
+}
+
+export interface FunnelSummariesResponse {
+  // Distinct sessions that reached the first step of at least one saved funnel
+  sessions_entered_any: number;
+  funnels: FunnelSummary[];
+  // The site has more saved funnels than one summary covers
+  truncated: boolean;
 }
 
 export interface AnalyzeFunnelParams extends CommonApiParams {
@@ -80,69 +98,6 @@ export interface SaveFunnelParams {
   steps: FunnelStep[];
   name: string;
   reportId?: number;
-}
-
-/**
- * Fetch all saved funnels
- * GET /api/funnels/:site
- */
-export async function fetchFunnels(
-  site: string | number
-): Promise<SavedFunnel[]> {
-  const response = await authedFetch<{ data: SavedFunnel[] }>(
-    `/sites/${site}/funnels`
-  );
-  return response.data;
-}
-
-/**
- * Analyze a funnel configuration
- * POST /api/funnels/analyze/:site
- */
-export async function analyzeFunnel(
-  site: string | number,
-  params: AnalyzeFunnelParams
-): Promise<FunnelResponse[]> {
-  const queryParams = toQueryParams(params);
-
-  const response = await authedFetch<{ data: FunnelResponse[] }>(
-    `/sites/${site}/funnels/analyze`,
-    queryParams,
-    {
-      method: "POST",
-      data: {
-        steps: params.steps,
-        name: params.name,
-      },
-    }
-  );
-  return response.data;
-}
-
-/**
- * Get sessions at a specific funnel step
- * POST /api/funnels/:stepNumber/sessions/:site
- */
-export async function fetchFunnelStepSessions(
-  site: string | number,
-  params: FunnelStepSessionsParams
-): Promise<{ data: GetSessionsResponse }> {
-  const queryParams = {
-    ...toQueryParams(params),
-    mode: params.mode,
-    page: params.page,
-    limit: params.limit,
-  };
-
-  const response = await authedFetch<{ data: GetSessionsResponse }>(
-    `/sites/${site}/funnels/${params.stepNumber}/sessions`,
-    queryParams,
-    {
-      method: "POST",
-      data: { steps: params.steps },
-    }
-  );
-  return response;
 }
 
 /**

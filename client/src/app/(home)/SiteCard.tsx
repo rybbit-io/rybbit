@@ -1,7 +1,8 @@
 import { Tag, Settings } from "lucide-react";
 import { useExtracted } from "next-intl";
 import Link from "next/link";
-import { useRef } from "react";
+import { ReactNode, Ref, useRef } from "react";
+import { SiteCardMetrics } from "@/api/analytics/endpoints/siteCards";
 import { useGetOverview } from "@/api/analytics/hooks/useGetOverview";
 import { useGetOverviewBucketed } from "@/api/analytics/hooks/useGetOverviewBucketed";
 import { ChangePercentage } from "@/app/[site]/main/components/MainSection/Overview";
@@ -10,35 +11,36 @@ import { SiteSessionChart } from "@/components/SiteSessionChart";
 import { SiteSettings } from "@/components/SiteSettings/SiteSettings";
 import { TagEditor } from "@/components/TagEditor";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useInView } from "@/hooks/useInView";
 import { LITE_DASHBOARD } from "@/lib/const";
 import { useStore } from "@/lib/store";
-import { formatter } from "@/lib/utils";
+import { cn, formatter } from "@/lib/utils";
 
-interface SiteCardProps {
+export interface SiteCardProps {
   siteId: number;
   name: string;
   domain: string;
   tags?: string[];
+  /** The viewer may edit this site's tags (sites:configure on it). */
+  canEditTags?: boolean;
   allTags?: string[];
   onTagsUpdated?: () => void;
   selectedTags?: string[];
   onTagClick?: (tag: string) => void;
+  /**
+   * Set while picking sites to edit together: the card toggles its checkbox instead of
+   * opening the site. `disabled` when the viewer can't configure this site.
+   */
+  selection?: SiteCardSelection;
 }
 
-export function SiteCard({
-  siteId,
-  name,
-  domain,
-  tags = [],
-  allTags = [],
-  onTagsUpdated,
-  selectedTags = [],
-  onTagClick,
-}: SiteCardProps) {
-  const t = useExtracted();
+type SiteCardSelection = { selected: boolean; disabled: boolean; onToggle: () => void };
+
+export function SiteCard(props: SiteCardProps) {
+  const { siteId } = props;
   const { ref, isInView } = useInView({
     // Start loading slightly before the card comes into view
     rootMargin: "200px",
@@ -84,20 +86,85 @@ export function SiteCard({
     hasLoadedData.current = true;
   }
 
-  const hasData = (overviewData?.data?.sessions || 0) > 0;
-
   // Show skeleton when loading or not yet in view, but not if we've already loaded data previously
   const showSkeleton = (isLoading || isOverviewLoading || !isInView) && !hasLoadedData.current;
 
   return (
-    <Link href={`/${siteId}`}>
+    <SiteCardView
+      {...props}
+      cardRef={ref}
+      data={data}
+      overviewData={overviewData}
+      overviewDataPrevious={overviewDataPrevious}
+      showSkeleton={showSkeleton}
+    />
+  );
+}
+
+export function BatchedSiteCard({ metrics, ...props }: SiteCardProps & { metrics?: SiteCardMetrics }) {
+  const { ref, isInView } = useInView({ rootMargin: "200px", persistVisibility: true });
+  return (
+    <SiteCardView
+      {...props}
+      cardRef={ref}
+      data={metrics?.series}
+      overviewData={metrics?.current}
+      overviewDataPrevious={metrics?.previous}
+      showSkeleton={!metrics}
+      showChart={isInView}
+    />
+  );
+}
+
+function SiteCardView({
+  siteId,
+  name,
+  domain,
+  tags = [],
+  canEditTags = false,
+  allTags = [],
+  onTagsUpdated,
+  onTagClick,
+  selection,
+  cardRef,
+  data,
+  overviewData,
+  overviewDataPrevious,
+  showSkeleton,
+  showChart = true,
+}: SiteCardProps & {
+  cardRef: Ref<HTMLDivElement>;
+  data?: SiteCardMetrics["series"];
+  overviewData?: SiteCardMetrics["current"];
+  overviewDataPrevious?: SiteCardMetrics["previous"];
+  showSkeleton: boolean;
+  showChart?: boolean;
+}) {
+  const t = useExtracted();
+  const hasData = (overviewData?.sessions || 0) > 0;
+  const checkbox = selection ? (
+    <Checkbox
+      checked={selection.selected}
+      disabled={selection.disabled}
+      onCheckedChange={selection.onToggle}
+      // The card around it toggles on click too.
+      onClick={e => e.stopPropagation()}
+      aria-label={t("Select {name}", { name })}
+    />
+  ) : null;
+  return (
+    <SiteCardShell siteId={siteId} selection={selection}>
       <div
-        ref={ref}
-        className="flex flex-col md:flex-row md:justify-between gap-3 rounded-lg bg-white dark:bg-neutral-900/70 px-3 py-2 border border-neutral-100 dark:border-neutral-850 transition-all duration-300 hover:translate-y-[-2px] w-full"
+        ref={cardRef}
+        className={cn(
+          "flex flex-col md:flex-row md:justify-between gap-3 rounded-lg bg-white dark:bg-neutral-900/70 px-3 py-2 border border-neutral-100 dark:border-neutral-850 transition-all duration-300 motion-safe:hover:translate-y-[-2px] w-full",
+          selection?.selected && "border-neutral-300 dark:border-neutral-600"
+        )}
       >
         {showSkeleton ? (
           <>
             <div className="flex gap-2 items-center">
+              {checkbox}
               <Favicon domain={domain} className="w-6 h-6" />
               <span className="text-lg font-medium truncate group-hover:underline transition-all">{name}</span>
             </div>
@@ -118,12 +185,14 @@ export function SiteCard({
         ) : (
           <>
             <div className="flex gap-2 items-center">
+              {checkbox}
               <Favicon domain={domain} className="w-6 h-6" />
               <span className="text-lg font-medium truncate group-hover:underline transition-all">{name}</span>
-              <div onClick={e => e.preventDefault()}>
+              <div onClick={e => e.preventDefault()} className={selection ? "hidden" : undefined}>
                 <Tooltip>
                   <SiteSettings
                     siteId={siteId}
+                    lazy
                     trigger={
                       <TooltipTrigger asChild>
                         <button className="p-1 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors">
@@ -154,7 +223,7 @@ export function SiteCard({
                     +{tags.length - 3}
                   </Badge>
                 )}
-                {onTagsUpdated && (
+                {canEditTags && onTagsUpdated && !selection && (
                   <Tooltip>
                     <TagEditor
                       siteId={siteId}
@@ -176,7 +245,7 @@ export function SiteCard({
             </div>
             <div className="flex flex-col sm:flex-row gap-2 sm:gap-4 items-start sm:items-center justify-between">
               <div className="relative rounded-md w-40 h-12.5">
-                <SiteSessionChart data={data?.data ?? []} />
+                {showChart && <SiteSessionChart data={data ?? []} />}
                 {!hasData && (
                   <div className="absolute inset-0 flex items-center justify-center bg-white/70 dark:bg-neutral-900/70 backdrop-blur-sm">
                     <span className="text-sm text-neutral-500 dark:text-neutral-400">{t("No data available")}</span>
@@ -188,12 +257,9 @@ export function SiteCard({
                 <div className="flex flex-col items-start gap-1 rounded-md p-2 transition-colors">
                   <div className="text-xs text-neutral-500 dark:text-neutral-400">{t("Sessions")}</div>
                   <div className="font-semibold text-xl flex gap-2">
-                    {formatter(overviewData?.data?.sessions ?? 0)}{" "}
-                    {overviewData?.data?.sessions && overviewDataPrevious?.data?.sessions ? (
-                      <ChangePercentage
-                        current={overviewData?.data?.sessions}
-                        previous={overviewDataPrevious?.data?.sessions}
-                      />
+                    {formatter(overviewData?.sessions ?? 0)}{" "}
+                    {overviewData?.sessions && overviewDataPrevious?.sessions ? (
+                      <ChangePercentage current={overviewData?.sessions} previous={overviewDataPrevious?.sessions} />
                     ) : null}
                   </div>
                 </div>
@@ -201,12 +267,9 @@ export function SiteCard({
                 <div className="flex flex-col items-start gap-1 rounded-md p-2 transition-colors">
                   <div className="text-xs text-neutral-500 dark:text-neutral-400">{t("Users")}</div>
                   <div className="font-semibold text-xl flex gap-2">
-                    {formatter(overviewData?.data?.users ?? 0)}{" "}
-                    {overviewData?.data?.users && overviewDataPrevious?.data?.users ? (
-                      <ChangePercentage
-                        current={overviewData?.data?.users}
-                        previous={overviewDataPrevious?.data?.users}
-                      />
+                    {formatter(overviewData?.users ?? 0)}{" "}
+                    {overviewData?.users && overviewDataPrevious?.users ? (
+                      <ChangePercentage current={overviewData?.users} previous={overviewDataPrevious?.users} />
                     ) : null}
                   </div>
                 </div>
@@ -215,6 +278,31 @@ export function SiteCard({
           </>
         )}
       </div>
-    </Link>
+    </SiteCardShell>
+  );
+}
+
+/** A link to the site, or, while picking sites, a click target that toggles the card's checkbox. */
+function SiteCardShell({
+  siteId,
+  selection,
+  children,
+}: {
+  siteId: number;
+  selection?: SiteCardSelection;
+  children: ReactNode;
+}) {
+  const t = useExtracted();
+  if (!selection) {
+    return <Link href={`/${siteId}`}>{children}</Link>;
+  }
+  return (
+    <div
+      onClick={selection.disabled ? undefined : selection.onToggle}
+      title={selection.disabled ? t("Your role can't change this site's settings") : undefined}
+      className={selection.disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"}
+    >
+      {children}
+    </div>
   );
 }

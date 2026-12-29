@@ -1,5 +1,6 @@
 import { CopyProperties } from "./types.js";
 import { Tracker } from "./tracking.js";
+import { truncateText } from "./utils.js";
 
 export class CopyTrackingManager {
   private tracker: Tracker;
@@ -30,7 +31,7 @@ export class CopyTrackingManager {
     if (!sourceElement) return;
 
     const properties: CopyProperties = {
-      text: text.substring(0, 500),
+      text: truncateText(text, 500),
       ...(textLength > 500 && { textLength }),
       sourceElement: sourceElement.tagName.toLowerCase(),
     };

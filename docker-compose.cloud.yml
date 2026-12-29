@@ -2,7 +2,7 @@
 
 services:
   caddy:
-    image: caddy:2.10.0
+    image: caddy:2.11.9
     container_name: caddy
     restart: unless-stopped
     ports:
@@ -23,7 +23,7 @@ services:
 
   clickhouse:
     container_name: clickhouse
-    image: clickhouse/clickhouse-server:26.3.17.4
+    image: clickhouse/clickhouse-server:26.3.62.3
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - /etc/rybbit-backup/clickhouse-s3.xml:/etc/clickhouse-server/config.d/backup-s3.xml:ro
@@ -42,8 +42,11 @@ services:
       - CLICKHOUSE_DB=${CLICKHOUSE_DB:-analytics}
       - CLICKHOUSE_USER=${CLICKHOUSE_USER:-default}
       - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:-frog}
+      # Lets the backend provision the least-privilege `rybbit_query` user
+      # (custom SQL queries / dashboards) with SQL at startup.
+      - CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8123/ping"]
+      test: ["CMD", "clickhouse", "client", "-q", "SELECT 1"]
       interval: 3s
       timeout: 5s
       retries: 5
@@ -85,10 +88,10 @@ services:
       retries: 5
       start_period: 5s
     restart: unless-stopped
-    # Backs session tracking and the BullMQ queues. noeviction is required by
-    # BullMQ (evicting job keys corrupts queues); session keys carry a 30-minute
-    # TTL so memory stays bounded by active-user count. AOF (everysec) keeps
-    # queues durable across restarts.
+    # Backs session tracking, sticky identity, and bot-anomaly counters.
+    # noeviction keeps those keys from being dropped under memory pressure;
+    # session keys carry a 30-minute TTL so memory stays bounded by active-user
+    # count. AOF (everysec) keeps that state durable across restarts.
     command:
       - redis-server
       - --requirepass
@@ -110,6 +113,7 @@ services:
       - CLICKHOUSE_HOST=${CLICKHOUSE_HOST:-http://clickhouse:8123}
       - CLICKHOUSE_DB=${CLICKHOUSE_DB:-analytics}
       - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASSWORD:-frog}
+      - CLICKHOUSE_QUERY_PASSWORD=${CLICKHOUSE_QUERY_PASSWORD:-${CLICKHOUSE_PASSWORD:-frog}}
       - POSTGRES_HOST=postgres
       - POSTGRES_PORT=5432
       - POSTGRES_DB=${POSTGRES_DB:-analytics}
@@ -125,15 +129,13 @@ services:
       # AppSumo configuration
       - APPSUMO_CLIENT_ID=${APPSUMO_CLIENT_ID}
       - APPSUMO_CLIENT_SECRET=${APPSUMO_CLIENT_SECRET}
+      - APPSUMO_API_KEY=${APPSUMO_API_KEY}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
       - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID}
       - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET}
       - RESEND_API_KEY=${RESEND_API_KEY}
-      # Twilio SMS configuration (cloud only)
-      - TWILIO_ACCOUNT_SID=${TWILIO_ACCOUNT_SID}
-      - TWILIO_AUTH_TOKEN=${TWILIO_AUTH_TOKEN}
-      - TWILIO_PHONE_NUMBER=${TWILIO_PHONE_NUMBER}
+      - DPA_ARCHIVE_EMAIL=${DPA_ARCHIVE_EMAIL}
       # R2 storage for session replay (cloud only)
       - R2_ACCOUNT_ID=${R2_ACCOUNT_ID}
       - R2_ACCESS_KEY_ID=${R2_ACCESS_KEY_ID}
@@ -148,7 +150,6 @@ services:
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
       - OPENROUTER_MODEL=${OPENROUTER_MODEL}
       - CLUSTER_WORKERS=${CLUSTER_WORKERS:-4}
-      - BETTER_AUTH_API_KEY=${BETTER_AUTH_API_KEY}
     depends_on:
       clickhouse:
         condition: service_healthy
@@ -157,6 +158,11 @@ services:
       redis:
         condition: service_healthy
     restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "5"
     ports:
       - "3001:3001"
 
@@ -183,6 +189,11 @@ services:
     depends_on:
       - backend
     restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "5"
     ports:
       - "3002:3002"
 

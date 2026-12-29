@@ -1,11 +1,8 @@
 import { useQueries } from "@tanstack/react-query";
-import {
-  fetchOverview,
-  fetchOverviewLite,
-  GetOverviewResponse,
-} from "@/api/analytics/endpoints";
-import { buildApiParams } from "@/api/utils";
-import { useStore } from "@/lib/store";
+import { useMemo } from "react";
+import { buildAnalyticsRequest, fetchAnalytics } from "@/api/analytics/analyticsRequest";
+import { GetOverviewResponse } from "@/api/analytics/endpoints";
+import { querySignature, useRollupQueryContext, useSettledSnapshot } from "./useRollupQueryContext";
 
 export type RollupOverview = {
   siteId: number;
@@ -36,36 +33,30 @@ export function useRollupOverview({
   siteIds: number[];
   lite?: boolean;
 }): UseRollupOverviewResult {
-  const { time, filters, timezone } = useStore();
-  // Lite endpoints don't accept filters; drop them so the request and the
-  // query key stay clean.
-  const effectiveFilters = lite ? undefined : filters;
-  const params = buildApiParams(time, { filters: effectiveFilters });
+  const context = useRollupQueryContext(lite);
+  const request = buildAnalyticsRequest({ path: lite ? "overview-lite" : "overview" }, context);
 
   const queries = useQueries({
     queries: siteIds.map((siteId) => ({
-      queryKey: [
-        lite ? "rollup-overview-lite" : "rollup-overview",
-        siteId,
-        time,
-        effectiveFilters,
-        timezone,
-      ],
-      queryFn: () => {
-        const fetcher = lite ? fetchOverviewLite : fetchOverview;
-        return fetcher(siteId, params);
-      },
+      queryKey: ["rollup-overview", siteId, request.path, request.params],
+      queryFn: () => fetchAnalytics<GetOverviewResponse>(siteId, request),
       staleTime: 60_000,
     })),
   });
 
-  const overviews: RollupOverview[] = queries
-    .map((q, i) => ({ siteId: siteIds[i], data: q.data }))
-    .filter((o): o is RollupOverview => !!o.data);
+  const signature = querySignature(siteIds, queries);
+  const overviews = useMemo(
+    () =>
+      queries
+        .map((q, i) => ({ siteId: siteIds[i], data: q.data }))
+        .filter((o): o is RollupOverview => !!o.data),
+    [signature]
+  );
+  const settled = useSettledSnapshot(overviews, queries);
 
   return {
-    overviews,
-    isLoading: queries.some((q) => q.isLoading),
+    overviews: settled.data ?? [],
+    isLoading: settled.isLoading,
     isFetching: queries.some((q) => q.isFetching),
     error: (queries.find((q) => q.error)?.error as Error) ?? null,
   };

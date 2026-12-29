@@ -1,3 +1,9 @@
+import {
+  ALL_CLIENT_BOT_SIGNAL_BITS,
+  CLIENT_BOT_SIGNAL_MASKS,
+  CLIENT_BOT_SIGNAL_NAMES,
+  ClientBotSignalName,
+} from "@rybbit/shared";
 import { redis } from "../../../db/redis/redis.js";
 import { logger } from "../../../lib/logger/logger.js";
 
@@ -38,41 +44,16 @@ const clientBotScoreHistogram = {
   score3Plus: 0,
 };
 
-const CLIENT_BOT_SIGNAL_COMPONENTS = [
-  ["automationApi", 1 << 0],
-  ["zeroOuterDimensions", 1 << 1],
-  ["missingChrome", 1 << 2],
-  ["swiftShader", 1 << 3],
-  ["emptyPlugins", 1 << 4],
-  ["defaultViewport800x600", 1 << 5],
-  ["defaultViewport1024x768", 1 << 6],
-  ["impossibleDimensions", 1 << 7],
-  ["outerDimensionsWeird", 1 << 8],
-  ["pluginApiAbsence", 1 << 9],
-  ["defaultViewport1280x1200", 1 << 10],
-  ["squareScreen", 1 << 11],
-] as const;
-
-type ClientBotSignalComponent = (typeof CLIENT_BOT_SIGNAL_COMPONENTS)[number][0];
-type ClientBotSignalTotal = ClientBotSignalComponent | "missingMask" | "unknownMaskBits";
-
-const KNOWN_CLIENT_BOT_SIGNAL_MASK = CLIENT_BOT_SIGNAL_COMPONENTS.reduce((mask, [, bit]) => mask | bit, 0);
+// One counter per signal the Bot Signal contract defines, plus two for masks we
+// cannot label: absent, and carrying bits from a contract newer than this
+// build. Labels are derived from the contract rather than transcribed, so a new
+// signal starts being counted the moment it is added there.
+type ClientBotSignalTotal = ClientBotSignalName | "missingMask" | "unknownMaskBits";
 
 const clientBotSignalTotals: Record<ClientBotSignalTotal, number> = {
   missingMask: 0,
-  automationApi: 0,
-  zeroOuterDimensions: 0,
-  missingChrome: 0,
-  swiftShader: 0,
-  emptyPlugins: 0,
-  defaultViewport800x600: 0,
-  defaultViewport1024x768: 0,
-  impossibleDimensions: 0,
-  outerDimensionsWeird: 0,
-  pluginApiAbsence: 0,
-  defaultViewport1280x1200: 0,
-  squareScreen: 0,
   unknownMaskBits: 0,
+  ...(Object.fromEntries(CLIENT_BOT_SIGNAL_NAMES.map(name => [name, 0])) as Record<ClientBotSignalName, number>),
 };
 
 // Canonical field sets, captured once, used to round-trip counters through the
@@ -82,6 +63,13 @@ const SIGNAL_KEYS = Object.keys(clientBotSignalTotals) as ClientBotSignalTotal[]
 
 let totalRequests = 0;
 let totalBotRequests = 0;
+let totalEnforcedBotRequests = 0;
+// Hits no layer convicted but a rule under evaluation would have. Kept apart
+// from the detection totals: nothing was detected, and counting these there
+// would widen the detected-versus-enforced gap with traffic that was never
+// going to be blocked.
+let totalShadowObservations = 0;
+const shadowRuleTotals: Record<string, number> = {};
 
 function getBotRequestPercentage(requests = totalRequests, botRequests = totalBotRequests) {
   if (requests === 0) {
@@ -90,10 +78,29 @@ function getBotRequestPercentage(requests = totalRequests, botRequests = totalBo
   return Number(((botRequests / requests) * 100).toFixed(2));
 }
 
-export function recordBotBlockingRequest(clientBotScore: number | undefined, clientBotSignalMask: number | undefined) {
+/**
+ * `hasClientScore`/`hasClientMask` are whether the CLIENT reported them, which
+ * is a different question from whether we have them: the server infers signals
+ * of its own, so a request from a tracker too old to report anything can still
+ * arrive here with a score and a mask. These two counters measure tracker
+ * adoption, so they follow the client.
+ *
+ * The histogram still partitions every request, but its buckets mean two
+ * different things by design: `missing` is "the client reported nothing", while
+ * the numbered buckets hold the score we ended up with, inferred contributions
+ * included. The per-signal totals follow the same rule — they count every bit we
+ * ended up with, which is what makes a new bit appearing in production the proof
+ * that a deploy actually took.
+ */
+export function recordBotBlockingRequest(
+  clientBotScore: number | undefined,
+  clientBotSignalMask: number | undefined,
+  hasClientMask = clientBotSignalMask !== undefined,
+  hasClientScore = clientBotScore !== undefined
+) {
   totalRequests++;
 
-  if (typeof clientBotScore !== "number" || !Number.isFinite(clientBotScore)) {
+  if (!hasClientScore || typeof clientBotScore !== "number" || !Number.isFinite(clientBotScore)) {
     clientBotScoreHistogram.missing++;
   } else if (clientBotScore === 0) {
     clientBotScoreHistogram.score0++;
@@ -105,25 +112,51 @@ export function recordBotBlockingRequest(clientBotScore: number | undefined, cli
     clientBotScoreHistogram.score3Plus++;
   }
 
-  if (typeof clientBotSignalMask !== "number" || !Number.isFinite(clientBotSignalMask)) {
+  if (!hasClientMask) {
     clientBotSignalTotals.missingMask++;
-  } else {
-    for (const [component, bit] of CLIENT_BOT_SIGNAL_COMPONENTS) {
-      if ((clientBotSignalMask & bit) !== 0) {
-        clientBotSignalTotals[component]++;
+  }
+
+  if (typeof clientBotSignalMask === "number" && Number.isFinite(clientBotSignalMask)) {
+    for (const name of CLIENT_BOT_SIGNAL_NAMES) {
+      if ((clientBotSignalMask & CLIENT_BOT_SIGNAL_MASKS[name]) !== 0) {
+        clientBotSignalTotals[name]++;
       }
     }
 
-    if ((clientBotSignalMask & ~KNOWN_CLIENT_BOT_SIGNAL_MASK) !== 0) {
+    if ((clientBotSignalMask & ~ALL_CLIENT_BOT_SIGNAL_BITS) !== 0) {
       clientBotSignalTotals.unknownMaskBits++;
     }
   }
 }
 
-export function recordBotDetections(methods: readonly BotDetectionMethod[]) {
+/**
+ * `enforced` is whether the detection was acted on. Detection now runs for every
+ * site, including those with bot blocking turned off, so the detection totals
+ * and the blocked total are no longer the same number: `totalBotRequests`
+ * counts what was detected, `totalEnforcedBotRequests` the subset that was
+ * actually diverted out of `events`. The gap between them is what sites with
+ * blocking disabled are absorbing.
+ */
+export function recordBotDetections(methods: readonly BotDetectionMethod[], enforced: boolean) {
   totalBotRequests++;
+  if (enforced) {
+    totalEnforcedBotRequests++;
+  }
   for (const method of methods) {
     totals[method]++;
+  }
+}
+
+/**
+ * A clean hit that one or more shadow rules would have convicted. Shadow rules
+ * that fire on a hit another layer already convicted are not counted here —
+ * they are in that row's `anomaly_reasons` — so this is each rule's marginal
+ * catch, which is the number that decides whether to promote it.
+ */
+export function recordShadowObservation(rules: readonly string[]) {
+  totalShadowObservations++;
+  for (const rule of rules) {
+    shadowRuleTotals[rule] = (shadowRuleTotals[rule] ?? 0) + 1;
   }
 }
 
@@ -131,6 +164,9 @@ export function getBotDetectionStats() {
   return {
     totalRequests,
     totalBotRequests,
+    totalEnforcedBotRequests,
+    totalShadowObservations,
+    shadowRuleTotals: { ...shadowRuleTotals },
     botRequestPercentage: getBotRequestPercentage(),
     totals: { ...totals },
     clientBotScoreHistogram: { ...clientBotScoreHistogram },
@@ -141,6 +177,11 @@ export function getBotDetectionStats() {
 export function resetBotDetectionStatsForTests() {
   totalRequests = 0;
   totalBotRequests = 0;
+  totalEnforcedBotRequests = 0;
+  totalShadowObservations = 0;
+  for (const rule of Object.keys(shadowRuleTotals)) {
+    delete shadowRuleTotals[rule];
+  }
   for (const method of BOT_DETECTION_METHODS) {
     totals[method] = 0;
   }
@@ -153,12 +194,21 @@ export function resetBotDetectionStatsForTests() {
   lastFlushed = {};
 }
 
+// Shadow rules are named by whoever defines them, so their hash fields are
+// discovered by prefix rather than enumerated.
+const SHADOW_FIELD_PREFIX = "sh:";
+
 // Flatten the in-process counters to the hash field names used in Redis.
 function flattenLocalCounters(): Record<string, number> {
   const flat: Record<string, number> = {
     totalRequests,
     totalBotRequests,
+    totalEnforcedBotRequests,
+    totalShadowObservations,
   };
+  for (const [rule, count] of Object.entries(shadowRuleTotals)) {
+    flat[`${SHADOW_FIELD_PREFIX}${rule}`] = count;
+  }
   for (const method of BOT_DETECTION_METHODS) {
     flat[`m:${method}`] = totals[method];
   }
@@ -190,12 +240,22 @@ function structureAggregate(hash: Record<string, string>) {
     signalTotals[key] = num(`sig:${key}`);
   }
 
+  const shadowTotals: Record<string, number> = {};
+  for (const field of Object.keys(hash)) {
+    if (field.startsWith(SHADOW_FIELD_PREFIX)) {
+      shadowTotals[field.slice(SHADOW_FIELD_PREFIX.length)] = num(field);
+    }
+  }
+
   const requests = num("totalRequests");
   const botRequests = num("totalBotRequests");
 
   return {
     totalRequests: requests,
     totalBotRequests: botRequests,
+    totalEnforcedBotRequests: num("totalEnforcedBotRequests"),
+    totalShadowObservations: num("totalShadowObservations"),
+    shadowRuleTotals: shadowTotals,
     botRequestPercentage: getBotRequestPercentage(requests, botRequests),
     botDetectionTotals: aggregateTotals,
     clientBotScoreHistogram: histogram,

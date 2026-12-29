@@ -1,13 +1,12 @@
-import { eq } from "drizzle-orm";
 import { FastifyRequest } from "fastify";
 import * as psl from "psl";
-import { db } from "./db/postgres/postgres.js";
-import { sites } from "./db/postgres/schema.js";
 
 const desktopOS = new Set([
   "AIX",
+  "Amiga OS",
   "macOS",
   "Windows",
+  "Windows RT",
   "Linux",
   "FreeBSD",
   "OpenBSD",
@@ -92,13 +91,32 @@ const tvOS = new Set([
   "Chromecast Linux",
   "Chromecast SmartSpeaker",
   "NetTV",
+  "Vega OS",
 ]);
 
 const gamingOS = new Set(["PlayStation", "Xbox", "Nintendo"]);
 
 const embeddedOS = new Set(["Windows IoT", "Contiki", "Raspbian", "Morph OS", "Pico", "NetRange"]);
 
+// ua-parser's own device classification. It is the only signal that tells a
+// tablet or TV apart from a phone running the same OS (Android, Tizen), so it
+// is consulted before the OS lists below.
+const uaDeviceTypes: Record<string, string> = {
+  mobile: "Mobile",
+  tablet: "Tablet",
+  smarttv: "TV",
+  console: "Console",
+  wearable: "Wearable",
+  xr: "XR",
+  embedded: "Embedded",
+};
+
 export function getDeviceType(screenWidth: number, screenHeight: number, ua: UAParser.IResult): string {
+  const uaDeviceType = ua.device.type ? uaDeviceTypes[ua.device.type] : undefined;
+  if (uaDeviceType) {
+    return uaDeviceType;
+  }
+
   if (ua.os.name) {
     if (desktopOS.has(ua.os.name)) {
       return "Desktop";
@@ -117,7 +135,7 @@ export function getDeviceType(screenWidth: number, screenHeight: number, ua: UAP
   const smallerDimension = Math.min(screenWidth, screenHeight);
   if (largerDimension > 1024) {
     return "Desktop";
-  } else if (largerDimension > 768 && smallerDimension > 1024) {
+  } else if (smallerDimension >= 600) {
     return "Tablet";
   }
   return "Mobile";
@@ -136,38 +154,6 @@ export const extractSiteId = (path: string) => {
   if (segments.length >= 2) {
     return segments[segments.length - 1];
   }
-  return null;
-};
-
-// Cache for string ID to numeric ID lookups to avoid repeated DB queries
-const siteIdCache = new Map<string, number>();
-
-// Resolve a site identifier (string ID or numeric ID) to its numeric siteId
-// Returns the numeric siteId or null if not found
-export const resolveNumericSiteId = async (siteIdentifier: string): Promise<number | null> => {
-  // Check cache first
-  if (siteIdCache.has(siteIdentifier)) {
-    return siteIdCache.get(siteIdentifier)!;
-  }
-
-  // Look up the string ID in the database
-  try {
-    const site = await db.select({ siteId: sites.siteId }).from(sites).where(eq(sites.id, siteIdentifier)).limit(1);
-
-    if (site.length > 0) {
-      const numericId = site[0].siteId;
-      // Cache the result
-      siteIdCache.set(siteIdentifier, numericId);
-      return numericId;
-    }
-  } catch (error) {
-    console.error("Error resolving site ID:", error);
-  }
-
-  if (/^\d+$/.test(siteIdentifier)) {
-    return parseInt(siteIdentifier, 10);
-  }
-
   return null;
 };
 
@@ -286,4 +272,14 @@ export const getIpAddress = (request: FastifyRequest): string => {
   }
 
   return request.ip;
+};
+
+// The request's user agent as a single string. Node exposes a repeated header as
+// an array; take the first rather than the joined form so parsing sees one UA.
+export const getRequestUserAgent = (headers: FastifyRequest["headers"]): string => {
+  const userAgentHeader = headers["user-agent"];
+  if (Array.isArray(userAgentHeader)) {
+    return userAgentHeader[0] || "";
+  }
+  return userAgentHeader || "";
 };

@@ -1,11 +1,14 @@
-import { and, eq } from "drizzle-orm";
+import { higherRole, roleHasPermission } from "@rybbit/shared";
+import { eq } from "drizzle-orm";
 import { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { db } from "../../db/postgres/postgres.js";
-import { member, organization, sites } from "../../db/postgres/schema.js";
-import { IS_CLOUD } from "../../lib/const.js";
-import { getSubscriptionInner } from "../stripe/getSubscription.js";
-import { applySiteMove } from "./applySiteMove.js";
+import { organization, sites } from "../../db/postgres/schema.js";
+import { effectiveOrgRole, getOrgMembership } from "../../lib/access.js";
+import { getIsUserAdmin } from "../../lib/auth-utils.js";
+import { withOrganizationSiteLock } from "../../services/sites/withOrganizationSiteLock.js";
+import { applySiteMove, invalidateSiteMoveAccess, lockSiteOwnership } from "./applySiteMove.js";
+import { getPlanSiteLimit, targetSiteLimitError } from "./siteLimit.js";
 
 const moveSiteSchema = z.object({
   organizationId: z.string().min(1),
@@ -52,13 +55,11 @@ export async function moveSite(
     // Caller must be an admin/owner of the target organization. This runs BEFORE the
     // org-existence check so a caller without target-org access gets the same 403
     // whether or not the org exists — no org-ID existence oracle.
-    const targetMembership = await db.query.member.findFirst({
-      where: and(eq(member.userId, userId), eq(member.organizationId, targetOrganizationId)),
-    });
+    const targetMembership = await getOrgMembership(userId, targetOrganizationId);
     if (!targetMembership) {
       return reply.status(403).send({ error: "You are not a member of the target organization" });
     }
-    if (targetMembership.role !== "admin" && targetMembership.role !== "owner") {
+    if (!roleHasPermission(targetMembership.role, "sites:create")) {
       return reply.status(403).send({ error: "You must be an admin or owner of the target organization" });
     }
 
@@ -72,27 +73,41 @@ export async function moveSite(
       return reply.status(404).send({ error: "Target organization not found" });
     }
 
-    // Enforce the target organization's site limit on cloud.
-    if (IS_CLOUD) {
-      const subscription = await getSubscriptionInner(targetOrganizationId);
-      const siteLimit = subscription?.siteLimit ?? null;
-      if (siteLimit !== null) {
-        const existingSites = await db
-          .select({ siteId: sites.siteId })
-          .from(sites)
-          .where(eq(sites.organizationId, targetOrganizationId));
-        if (existingSites.length >= siteLimit) {
-          return reply.status(403).send({
-            error: `The target organization has reached its limit of ${siteLimit} website${
-              siteLimit === 1 ? "" : "s"
-            }. Please upgrade it to add more.`,
-          });
-        }
+    // Resolved before the transaction: it must not wait on a second connection.
+    const [isSystemAdmin, siteLimit] = await Promise.all([
+      request.bearerAuth ? false : getIsUserAdmin(request),
+      getPlanSiteLimit(targetOrganizationId),
+    ]);
+
+    const failure = await withOrganizationSiteLock(targetOrganizationId, async tx => {
+      // The route guard checked the caller against the site's organization as
+      // it was when the request arrived; check again against the one it is in
+      // now, holding the site row so a concurrent move can't slip between.
+      const current = await lockSiteOwnership(tx, siteId);
+      if (!current || current.organizationId !== sourceOrganizationId) {
+        return { status: 409, error: "The site moved while this request was in flight; reload and try again" };
       }
-    }
+      const sourceRole = sourceOrganizationId
+        ? higherRole(
+            effectiveOrgRole(await getOrgMembership(userId, sourceOrganizationId, tx)),
+            isSystemAdmin ? "admin" : null
+          )
+        : null;
+      if (!roleHasPermission(sourceRole, "sites:transfer")) {
+        return { status: 403, error: "Forbidden" };
+      }
 
-    await applySiteMove(siteId, sourceOrganizationId, targetOrganizationId);
+      const limitError = await targetSiteLimitError(tx, targetOrganizationId, siteLimit);
+      if (limitError) return { status: 403, error: limitError };
 
+      if (!(await applySiteMove(siteId, sourceOrganizationId, targetOrganizationId, tx))) {
+        return { status: 409, error: "The site moved while this request was in flight; reload and try again" };
+      }
+      return null;
+    });
+
+    if (failure) return reply.status(failure.status).send({ error: failure.error });
+    await invalidateSiteMoveAccess(sourceOrganizationId, targetOrganizationId);
     return reply.status(200).send({ success: true, organizationId: targetOrganizationId });
   } catch (error) {
     request.log.error({ err: error }, "Error moving site");
