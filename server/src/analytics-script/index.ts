@@ -109,26 +109,21 @@ function hasOptedOut(optOutKey: string): boolean {
     webVitalsCollector.initialize();
   }
 
-  // Declare managers in outer scope so cleanup can access them
-  let clickManager: ClickTrackingManager | null = null;
-  let copyManager: CopyTrackingManager | null = null;
-  let formManager: FormTrackingManager | null = null;
-
   // Initialize click tracking if enabled
   if (config.trackButtonClicks) {
-    clickManager = new ClickTrackingManager(tracker, config);
+    const clickManager = new ClickTrackingManager(tracker, config);
     clickManager.initialize();
   }
 
   // Initialize copy tracking if enabled
   if (config.trackCopy) {
-    copyManager = new CopyTrackingManager(tracker);
+    const copyManager = new CopyTrackingManager(tracker);
     copyManager.initialize();
   }
 
   // Initialize form interaction tracking if enabled
   if (config.trackFormInteractions) {
-    formManager = new FormTrackingManager(tracker, config);
+    const formManager = new FormTrackingManager(tracker, config);
     formManager.initialize();
   }
 
@@ -248,14 +243,6 @@ function hasOptedOut(optOutKey: string): boolean {
 
   // Initialize
   setupEventListeners();
-
-  // Setup cleanup on page unload. Session replay is left running: it flushes
-  // itself on page hide, and beforeunload also fires for pages that stay (a
-  // cancelled leave prompt, a download link) or come back from the bfcache.
-  window.addEventListener("beforeunload", () => {
-    clickManager?.cleanup();
-    copyManager?.cleanup();
-  });
 
   // Track initial pageview if enabled
   if (config!.autoTrackPageview) {
