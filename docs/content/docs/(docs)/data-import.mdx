@@ -201,7 +201,7 @@ Each import shows three key metrics:
 
 **Cause:** The file has no `visit_id` column, or it was imported before Rybbit read that column and counted users from `session_id`.
 
-**Solution:** Delete the import, then import a file that includes `visit_id`. Importing it again without deleting adds a second copy with its own users and sessions.
+**Solution:** Delete the import, then import a file that includes `visit_id`. Importing it again without deleting stores its events twice and can distort your numbers.
 
 ### High Invalid Event Count
 
