@@ -9,6 +9,7 @@ import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from ".
 import { Popover, PopoverContent, PopoverTrigger } from "../../../../components/ui/popover";
 import { useCanInOrg } from "../../../../hooks/usePermissions";
 import { authClient } from "../../../../lib/auth";
+import { getSiteSwitchSearch } from "../../../../lib/siteRoute";
 import { useStore } from "../../../../lib/store";
 import { userStore } from "../../../../lib/userStore";
 import { cn, formatter } from "../../../../lib/utils";
@@ -105,9 +106,8 @@ function SiteSelectorContent({ onSiteSelect }: { onSiteSelect: () => void }) {
     const pathSegments = pathname.split("/");
     pathSegments[1] = siteId.toString();
     const newPath = pathSegments.join("/");
-    const queryString = window.location.search;
     // Let the layout's useEffect sync the site from the new pathname
-    router.push(queryString ? `${newPath}${queryString}` : newPath);
+    router.push(newPath + getSiteSwitchSearch(window.location.search));
     onSiteSelect(); // Close popover immediately
   };
 

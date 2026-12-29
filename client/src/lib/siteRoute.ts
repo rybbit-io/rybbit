@@ -56,6 +56,14 @@ export function isCarryOverAnalyticsRoute(route: string | null | undefined) {
   return !!route && CARRY_OVER_ANALYTICS_ROUTES.has(route);
 }
 
+/** Keep filters and time when changing sites, but leave the recording on its own site. */
+export function getSiteSwitchSearch(search: string) {
+  const params = new URLSearchParams(search);
+  if (!params.has("replayId")) return search;
+  params.delete("replayId");
+  return params.size ? `?${params}` : "";
+}
+
 export function getMainDashboardPath(pathname: string | null | undefined) {
   const { siteId, privateKey } = getSiteRouteContext(pathname);
   if (!siteId || isNaN(Number(siteId))) return null;

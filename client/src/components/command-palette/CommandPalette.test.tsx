@@ -277,8 +277,14 @@ describe("CommandPalette", () => {
     await waitFor(() => expect(status.textContent).toBe(`${count} results`));
   });
 
-  it("switches to another site on the same section", async () => {
-    mocks.pathname = "/12/sessions";
+  it.each([
+    ["/12/sessions", "", "/13/sessions"],
+    ["/12/replay", "?replayId=first", "/13/replay"],
+    ["/12/replay", "?filters=a&replayId=first&timeMode=day&filters=b", "/13/replay?filters=a&timeMode=day&filters=b"],
+    ["/12/events", "?filters=kept&replayId=first", "/13/events?filters=kept"],
+  ])("switches sites from %s%s without carrying the recording", async (path, searchParams, expected) => {
+    mocks.pathname = path;
+    window.history.replaceState(null, "", path + searchParams);
     render(<CommandPalette />);
     const dialog = await openPalette();
 
@@ -286,7 +292,8 @@ describe("CommandPalette", () => {
     await waitFor(() => expect(within(dialog).getAllByRole("option")[0].getAttribute("aria-selected")).toBe("true"));
     fireEvent.keyDown(input, { key: "Enter" });
 
-    expect(mocks.push).toHaveBeenCalledWith("/13/sessions");
+    expect(mocks.push).toHaveBeenCalledWith(expected);
+    expect(window.location.search).toBe(searchParams);
   });
 
   it("applies a date preset like its hotkey, only on pages with a date selector", async () => {
