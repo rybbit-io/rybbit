@@ -2,6 +2,7 @@ import { clickhouse } from "../../db/clickhouse/clickhouse.js";
 import { toClickHouseDateTime } from "../../db/clickhouse/dateTime.js";
 import { lookupAsn } from "../../db/geolocation/asn.js";
 import { getLocation } from "../../db/geolocation/geolocation.js";
+import { EVENT_FLUSH_INTERVAL_MS } from "../../lib/const.js";
 import { createServiceLogger } from "../../lib/logger/logger.js";
 import { getDeviceType } from "../../utils.js";
 import { isDatacenterAsn } from "./botBlocking/datacenterAsns.js";
@@ -19,18 +20,15 @@ type TotalPayload = TotalTrackingPayload & {
 };
 
 const PAGEVIEW_BATCH_SIZE = 5000;
-const PAGEVIEW_FLUSH_INTERVAL_MS = 1000;
 
 class PageviewQueue {
   private queue: TotalPayload[] = [];
   private batchSize = PAGEVIEW_BATCH_SIZE;
-  private interval = PAGEVIEW_FLUSH_INTERVAL_MS;
   private processing = false;
   private logger = createServiceLogger("pageview-queue");
 
   constructor() {
-    // Start processing interval
-    setInterval(() => this.processQueue(), this.interval);
+    setInterval(() => this.processQueue(), EVENT_FLUSH_INTERVAL_MS);
   }
 
   async add(pageview: TotalPayload) {

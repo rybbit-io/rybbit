@@ -1,5 +1,5 @@
 import { Settings } from "luxon";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type UAParser from "ua-parser-js";
 import type { TotalTrackingPayload } from "./utils.js";
 
@@ -27,6 +27,10 @@ vi.mock("./botBlocking/datacenterAsns.js", () => ({
 }));
 
 vi.useFakeTimers();
+vi.stubEnv("EVENT_FLUSH_INTERVAL_MS", "1000");
+afterAll(() => {
+  vi.unstubAllEnvs();
+});
 const { pageviewQueue } = await import("./pageviewQueue.js");
 const originalZone = Settings.defaultZone;
 
