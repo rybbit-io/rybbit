@@ -2,8 +2,9 @@
 
 import { AlertCircle } from "lucide-react";
 import { useExtracted } from "next-intl";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
+import { oidcErrorIsForLogin } from "../../components/auth/SocialButtons";
 import { ThreeDotLoader } from "../../components/Loaders";
 import { RybbitLogo } from "../../components/RybbitLogo";
 import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
@@ -22,10 +23,16 @@ function AuthComponent() {
     organization: parseAsString,
     inviterEmail: parseAsString,
   });
-  const [activeTab, setActiveTab] = useState<"login" | "signup">("signup");
+  // A refused provider sign-in comes back here, to the tab its explanation is for.
+  const startOnLogin = oidcErrorIsForLogin(useSearchParams());
+  const [activeTab, setActiveTab] = useState<"login" | "signup">(startOnLogin ? "login" : "signup");
 
   // Construct callback URL to return to this page after OAuth
-  const callbackURL = `/invitation?invitationId=${invitationId}&organization=${organization}&inviterEmail=${inviterEmail}`;
+  const callbackURL = `/invitation?${new URLSearchParams({
+    invitationId: invitationId ?? "",
+    organization: organization ?? "",
+    inviterEmail: inviterEmail ?? "",
+  })}`;
 
   return (
     <Card className="w-full max-w-md p-1">

@@ -7,7 +7,7 @@ import { userStore } from "../../../lib/userStore";
 import { AuthInput } from "@/components/auth/AuthInput";
 import { AuthButton } from "@/components/auth/AuthButton";
 import { AuthError } from "@/components/auth/AuthError";
-import { SocialButtons } from "@/components/auth/SocialButtons";
+import { SocialButtons, useOidcSignInError } from "@/components/auth/SocialButtons";
 
 interface LoginProps {
   callbackURL: string;
@@ -16,7 +16,9 @@ interface LoginProps {
 export function Login({ callbackURL }: LoginProps) {
   const t = useExtracted();
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string>("");
+  const [error, setError] = useState<string>();
+  // Shown until the user tries again, which sets error.
+  const oidcError = useOidcSignInError();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
@@ -76,7 +78,7 @@ export function Login({ callbackURL }: LoginProps) {
         <AuthButton isLoading={isLoading} loadingText={t("Logging in...")}>
           {t("Login to Accept Invitation")}
         </AuthButton>
-        <AuthError error={error} />
+        <AuthError error={error ?? oidcError} />
       </div>
     </form>
   );
