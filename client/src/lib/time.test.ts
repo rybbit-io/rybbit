@@ -132,11 +132,11 @@ describe("shiftTimeBackward / shiftTimeForward", () => {
     });
   });
 
-  it("range: shifts by the range length", () => {
+  it("range: shifts by the range length, both ends included", () => {
     expect(shiftTimeBackward({ mode: "range", startDate: "2024-03-08", endDate: "2024-03-14" }, ZONE)).toEqual({
       mode: "range",
-      startDate: "2024-03-02",
-      endDate: "2024-03-08",
+      startDate: "2024-03-01",
+      endDate: "2024-03-07",
     });
     expect(
       shiftTimeForward(
@@ -144,7 +144,14 @@ describe("shiftTimeBackward / shiftTimeForward", () => {
         ZONE,
         dt("2024-03-20T00:00:00")
       )
-    ).toEqual({ mode: "range", startDate: "2024-03-07", endDate: "2024-03-13" });
+    ).toEqual({ mode: "range", startDate: "2024-03-08", endDate: "2024-03-14" });
+  });
+
+  it("range: two days step to the two days next to them", () => {
+    const range: Time = { mode: "range", startDate: "2024-03-13", endDate: "2024-03-14" };
+    const back = shiftTimeBackward(range, ZONE);
+    expect(back).toEqual({ mode: "range", startDate: "2024-03-11", endDate: "2024-03-12" });
+    expect(shiftTimeForward(back!, ZONE, dt("2024-03-20T00:00:00"))).toEqual(range);
   });
 
   it("range: forward is blocked when the whole range would be in the future", () => {
@@ -268,6 +275,21 @@ describe("canGoForward", () => {
     expect(canGoForward({ mode: "month", month: "2024-04-01" }, ZONE, now)).toBe(false);
     expect(canGoForward({ mode: "year", year: "2023-01-01" }, ZONE, now)).toBe(true);
     expect(canGoForward({ mode: "year", year: "2025-01-01" }, ZONE, now)).toBe(false);
+  });
+
+  it("week/month/year: false for the period that contains today", () => {
+    expect(canGoForward({ mode: "week", week: "2024-03-11" }, ZONE, now)).toBe(false);
+    expect(canGoForward({ mode: "month", month: "2024-03-01" }, ZONE, now)).toBe(false);
+    expect(canGoForward({ mode: "year", year: "2024-01-01" }, ZONE, now)).toBe(false);
+  });
+
+  it("week/month/year: true once the next period has started in the zone", () => {
+    // Monday 1 April 00:30 in Tokyo is still Sunday 31 March in UTC.
+    const monday = dt("2024-04-01T00:30:00", "Asia/Tokyo");
+    expect(canGoForward({ mode: "week", week: "2024-03-25" }, "Asia/Tokyo", monday)).toBe(true);
+    expect(canGoForward({ mode: "month", month: "2024-03-01" }, "Asia/Tokyo", monday)).toBe(true);
+    expect(canGoForward({ mode: "week", week: "2024-03-25" }, "UTC", monday)).toBe(false);
+    expect(canGoForward({ mode: "month", month: "2024-03-01" }, "UTC", monday)).toBe(false);
   });
 
   it("all-time: never", () => {

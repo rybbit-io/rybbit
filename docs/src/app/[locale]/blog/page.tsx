@@ -5,8 +5,14 @@ import Link from "next/link";
 import { GridCrosses } from "@/components/GridCrosses";
 import { InteriorPageHero } from "@/components/InteriorPageHero";
 import { isGeneratedImage, postImageUrl, readingTimeMinutes, sortedPosts, type BlogPost } from "@/lib/blog";
+import { createMetadata, createOGImageUrl } from "@/lib/metadata";
 
-export const metadata: Metadata = {
+const ogImage = createOGImageUrl(
+  "Rybbit Blog",
+  "Tutorials and insights on web analytics, Google Analytics alternatives, privacy-first tracking, and building in the open."
+);
+
+export const metadata: Metadata = createMetadata({
   title: "Blog — Web Analytics, Privacy & Open Source",
   description:
     "Tutorials and insights from the Rybbit team on web analytics, Google Analytics alternatives, privacy-first tracking, and building in the open.",
@@ -19,8 +25,15 @@ export const metadata: Metadata = {
       "Tutorials and insights on web analytics, Google Analytics alternatives, privacy-first tracking, and building in the open.",
     type: "website",
     url: "https://rybbit.com/blog",
+    images: [ogImage],
   },
-};
+  twitter: {
+    title: "Rybbit Blog",
+    description:
+      "Tutorials and insights on web analytics, Google Analytics alternatives, privacy-first tracking, and building in the open.",
+    images: [ogImage],
+  },
+});
 
 function formatDate(date: Date) {
   return date.toLocaleDateString("en-US", {

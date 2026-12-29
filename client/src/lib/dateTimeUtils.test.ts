@@ -86,6 +86,11 @@ describe("formatShortDuration", () => {
   it("rounds the seconds part", () => {
     expect(formatShortDuration(59.4)).toBe("59s");
   });
+
+  it("carries a seconds part that rounds up to 60 into the minutes", () => {
+    expect(formatShortDuration(119.6)).toBe("2m");
+    expect(formatShortDuration(59.6)).toBe("1m");
+  });
 });
 
 describe("formatLocalTime", () => {

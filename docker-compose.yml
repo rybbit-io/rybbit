@@ -43,7 +43,7 @@ services:
       # (custom SQL queries / dashboards) with SQL at startup.
       - CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8123/ping"]
+      test: ["CMD", "clickhouse", "client", "-q", "SELECT 1"]
       interval: 3s
       timeout: 5s
       retries: 5
@@ -135,6 +135,13 @@ services:
       - DASHBOARD_CACHE_TTL_SECONDS=${DASHBOARD_CACHE_TTL_SECONDS:-30}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
       - OPENROUTER_MODEL=${OPENROUTER_MODEL}
+      - OIDC_PROVIDER_NAME=${OIDC_PROVIDER_NAME:-}
+      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-}
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
+      - OIDC_DISCOVERY_URL=${OIDC_DISCOVERY_URL:-}
+      - OIDC_SCOPES=${OIDC_SCOPES:-}
+      - OIDC_TOKEN_AUTH_METHOD=${OIDC_TOKEN_AUTH_METHOD:-}
+      - OIDC_ALLOW_INSECURE_DISCOVERY=${OIDC_ALLOW_INSECURE_DISCOVERY:-}
     depends_on:
       clickhouse:
         condition: service_healthy

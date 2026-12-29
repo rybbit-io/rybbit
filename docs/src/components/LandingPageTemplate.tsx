@@ -16,6 +16,7 @@ import { LandingPricing } from "@/components/LandingPricing";
 import { Marquee } from "@/components/magicui/marquee";
 import { TweetCard } from "@/components/Tweet";
 import { customerLogos } from "@/components/customerLogos";
+import { testimonials } from "@/components/testimonials";
 import { ArrowRight } from "lucide-react";
 import { useExtracted } from "next-intl";
 import Image from "next/image";
@@ -139,13 +140,7 @@ export function LandingPageTemplate({ title, subtitle, showEUFlag = true }: Land
     },
   ];
 
-  // Note: only include tweets whose claims about the product are accurate
-  // (e.g. no "free plan/tier" tweets — Rybbit has a trial, not a free tier).
-  const tweetColumns = [
-    ["1991296442611184125", "1921928423284629758", "2000974573005889706", "1927817460993884321"],
-    ["1920899082253434950", "2000788904778326334", "1976495558480232672", "1977471983278535071"],
-    ["1982378431166963982", "2009548405488615871", "1920470706761929048", "1979830490006974510", "1970265809122705759"],
-  ];
+  const tweetColumns = [testimonials.slice(0, 4), testimonials.slice(4, 8), testimonials.slice(8)];
 
   return (
     <>
@@ -388,17 +383,17 @@ export function LandingPageTemplate({ title, subtitle, showEUFlag = true }: Land
 
             <div className="border-b border-neutral-200 dark:border-neutral-800">
               <div className="relative grid h-[560px] grid-cols-1 gap-4 overflow-hidden p-4 md:grid-cols-3">
-                {tweetColumns.map((ids, columnIndex) => (
+                {tweetColumns.map((tweets, columnIndex) => (
                   <Marquee
-                    key={ids[0]}
+                    key={tweets[0].id}
                     vertical
                     pauseOnHover
                     reverse={columnIndex === 1}
                     className={`${columnIndex > 0 ? "hidden md:flex" : ""} [--duration:60s] motion-reduce:[animation-play-state:paused]`}
                     repeat={2}
                   >
-                    {ids.map(id => (
-                      <TweetCard key={id} id={id} />
+                    {tweets.map(tweet => (
+                      <TweetCard key={tweet.id} tweet={tweet} />
                     ))}
                   </Marquee>
                 ))}
