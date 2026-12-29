@@ -122,7 +122,12 @@ Accepts all [Common Parameters](/docs/api/getting-started#common-parameters) plu
       required: false,
     },
     time_on_page_seconds: {
-      description: 'Average seconds on this page before the next pageview (0 for the last page of a session, each view capped at 1800). Only for pathname, entry_page and exit_page.',
+      description: 'Average seconds to the next pageview, capped at 1800 per view. Exit views have no next view and are left out of the average, so this is null for a page that was only ever the last of its session, and always null for exit_page. Only for pathname, entry_page and exit_page.',
+      type: 'number | null',
+      required: false,
+    },
+    timed_pageviews: {
+      description: 'Number of pageviews time_on_page_seconds averages: those followed by another pageview. Returned with time_on_page_seconds.',
       type: 'number',
       required: false,
     },

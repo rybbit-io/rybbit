@@ -36,4 +36,12 @@ describe("buildPageTitlesQuery", () => {
     expect(sql).not.toContain("LIMIT 25");
     expect(sql).not.toContain("OFFSET 25");
   });
+
+  // getMetric.clickhouse.test.ts checks the figures; this guards the runs that have no ClickHouse.
+  it("does not count a session's last view as 0s on the page", () => {
+    const sql = buildPageTitlesQuery(baseQuery(), 1);
+
+    expect(sql).toContain("leadInFrame(toNullable(timestamp_ms))");
+    expect(sql).not.toContain("isNull(e.next_timestamp), 0");
+  });
 });

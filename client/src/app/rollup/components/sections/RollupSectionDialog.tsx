@@ -73,7 +73,7 @@ export function RollupSectionDialog({
   }, [data, getFilterLabel, getValue, debouncedSearchTerm]);
 
   const columns = useMemo(() => {
-    const cols = [
+    const cols: ColumnDef<MetricResponse, any>[] = [
       columnHelper.accessor("value", {
         header: title,
         cell: ({ row }) => (
@@ -127,17 +127,22 @@ export function RollupSectionDialog({
           }) satisfies ColumnDef<MetricResponse, number | undefined>
         );
       }
-      if (sample.time_on_page_seconds !== undefined) {
+      if (data.some((item) => item.time_on_page_seconds != null)) {
         cols.push(
-          columnHelper.accessor("time_on_page_seconds", {
+          columnHelper.accessor((row) => row.time_on_page_seconds ?? undefined, {
+            id: "time_on_page_seconds",
             header: t("Duration"),
-            cell: (info) => (
-              <div className="text-right">
-                {formatSecondsAsMinutesAndSeconds(
-                  Math.round(info.getValue() ?? 0)
-                )}
-              </div>
-            ),
+            sortUndefined: "last",
+            cell: (info) => {
+              const seconds = info.getValue();
+              return (
+                <div className="text-right">
+                  {seconds === undefined
+                    ? "—"
+                    : formatSecondsAsMinutesAndSeconds(Math.round(seconds))}
+                </div>
+              );
+            },
           }) satisfies ColumnDef<MetricResponse, number | undefined>
         );
       }
@@ -156,7 +161,7 @@ export function RollupSectionDialog({
     }
 
     return cols;
-  }, [filteredData, title, getLabel, getLink, t]);
+  }, [data, filteredData, title, getLabel, getLink, t]);
 
   const table = useReactTable({
     data: filteredData,

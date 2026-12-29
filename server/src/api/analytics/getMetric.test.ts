@@ -113,6 +113,18 @@ describe("buildMetricQuery", () => {
     });
   });
 
+  // getMetric.clickhouse.test.ts checks the figures; this guards the runs that have no ClickHouse.
+  it.each(["pathname", "entry_page", "exit_page"] as FilterParameter[])(
+    "does not count a session's last view as 0s on the page for %s",
+    parameter => {
+      const sql = buildMetricQuery(baseQuery({ parameter }), SITE_ID);
+      // On a non-nullable column leadInFrame() returns 1970, not NULL, after the last row.
+      expect(sql).toMatch(/leadInFrame\(toNullable\([\w.]+\)\)/);
+      expect(sql).not.toContain("isNull(next_timestamp), 0");
+      expect(sql).toContain("timed_views as timed_pageviews");
+    }
+  );
+
   describe("pathname", () => {
     it("aggregates per-path stats with hostname", () => {
       const sql = buildMetricQuery(baseQuery({ parameter: "pathname" }), SITE_ID);

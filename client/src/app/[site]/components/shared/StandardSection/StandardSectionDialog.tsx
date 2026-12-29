@@ -114,7 +114,7 @@ export function StandardSectionDialogBody({
   }, [allItems, getFilterLabel, getValue, debouncedSearchTerm]);
 
   const columns = useMemo(() => {
-    const cols = [
+    const cols: ColumnDef<MetricResponse, any>[] = [
       columnHelper.accessor("value", {
         header: title,
         cell: ({ row }) => (
@@ -173,14 +173,22 @@ export function StandardSectionDialogBody({
         );
       }
 
-      const hasDuration = filteredData[0]?.time_on_page_seconds !== undefined;
+      // Exit pages never have a time on page, so their list has no Duration column.
+      const hasDuration = allItems.some(item => item.time_on_page_seconds != null);
       if (hasDuration) {
         cols.push(
-          columnHelper.accessor("time_on_page_seconds", {
+          columnHelper.accessor(row => row.time_on_page_seconds ?? undefined, {
+            id: "time_on_page_seconds",
             header: t("Duration"),
-            cell: info => (
-              <div className="text-right">{formatSecondsAsMinutesAndSeconds(Math.round(info.getValue() ?? 0))}</div>
-            ),
+            sortUndefined: "last",
+            cell: info => {
+              const seconds = info.getValue();
+              return (
+                <div className="text-right">
+                  {seconds === undefined ? "—" : formatSecondsAsMinutesAndSeconds(Math.round(seconds))}
+                </div>
+              );
+            },
           }) satisfies ColumnDef<MetricResponse, number>
         );
       }
@@ -199,7 +207,7 @@ export function StandardSectionDialogBody({
     }
 
     return cols;
-  }, [filteredData, title, getLabel, getLink, countLabel, t]);
+  }, [allItems, filteredData, title, getLabel, getLink, countLabel, t]);
 
   // Fetch next page when intersection observer detects the target is visible
   useEffect(() => {
