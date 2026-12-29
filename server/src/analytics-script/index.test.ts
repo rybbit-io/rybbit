@@ -179,4 +179,24 @@ describe("automatic navigation tracking", () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(pageviews().map(event => event.pathname)).toEqual(["/order/success/"]);
   });
+
+  it("keeps click and copy tracking active after beforeunload when the page stays open", async () => {
+    config.autoTrackPageview = false;
+    config.trackButtonClicks = true;
+    config.trackCopy = true;
+    await start();
+
+    window.dispatchEvent(new Event("beforeunload"));
+
+    document.body.innerHTML = "<button>Save</button><p>Copied text</p>";
+    document.querySelector("button")!.click();
+    vi.spyOn(window, "getSelection").mockReturnValue({
+      isCollapsed: false,
+      toString: () => "Copied text",
+      anchorNode: document.querySelector("p")!,
+    } as unknown as Selection);
+    document.dispatchEvent(new Event("copy"));
+
+    expect(pageviews().map(event => event.type)).toEqual(["button_click", "copy"]);
+  });
 });

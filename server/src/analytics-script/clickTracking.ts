@@ -11,22 +11,25 @@ export class ClickTrackingManager {
   private tracker: Tracker;
   private config: ScriptConfig;
   private lastClickAt = new WeakMap<HTMLElement, number>();
+  private boundHandleClick: (event: MouseEvent) => void;
 
   constructor(tracker: Tracker, config: ScriptConfig) {
     this.tracker = tracker;
     this.config = config;
+    this.boundHandleClick = this.handleClick.bind(this);
   }
 
   initialize(): void {
-    document.addEventListener("click", this.handleClick.bind(this), true);
+    document.addEventListener("click", this.boundHandleClick, true);
   }
 
   private handleClick(event: MouseEvent): void {
-    const target = event.target as HTMLElement;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
 
     // Track button clicks
-    if (this.config.trackButtonClicks && this.isButton(target)) {
-      this.trackButtonClick(target);
+    if (this.config.trackButtonClicks && this.isButton(target as HTMLElement)) {
+      this.trackButtonClick(target as HTMLElement);
     }
   }
 
@@ -122,6 +125,6 @@ export class ClickTrackingManager {
   }
 
   cleanup(): void {
-    document.removeEventListener("click", this.handleClick.bind(this), true);
+    document.removeEventListener("click", this.boundHandleClick, true);
   }
 }
