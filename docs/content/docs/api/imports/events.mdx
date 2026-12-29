@@ -41,7 +41,7 @@ Upload events in batches. The request body limit is 50 MB, so split large export
 <TypeTable
   type={{
     events: {
-      description: 'Platform-specific event objects matching the platform chosen when the import was created: Umami or Simple Analytics export rows, or, for Plausible, per-event objects (timestamp, session_id, user_id, hostname, pathname, ...) such as the synthetic events the dashboard builds from Plausible aggregate CSV exports. Every key of the platform shape must be present as a string.',
+      description: 'Platform-specific event objects matching the platform chosen when the import was created: Umami or Simple Analytics export rows, or, for Plausible, per-event objects (timestamp, session_id, user_id, hostname, pathname, ...) such as the synthetic events the dashboard builds from Plausible aggregate CSV exports. Every key of the platform shape must be present as a string, except Umami\'s visit_id, which may be left out.',
       type: 'object[]',
       required: true,
     },
