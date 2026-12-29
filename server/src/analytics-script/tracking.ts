@@ -468,8 +468,8 @@ export class Tracker {
     }
 
     const errorProperties: Record<string, any> = {
-      message: error.message?.substring(0, 500) || "Unknown error", // Truncate to 500 chars
-      stack: errorStack.substring(0, 2000) || "", // Truncate to 2000 chars
+      message: truncateText(error.message ?? "", 500) || "Unknown error",
+      stack: truncateText(errorStack, 2000),
     };
 
     // Only include properties if they have meaningful values

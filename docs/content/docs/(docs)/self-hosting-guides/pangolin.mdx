@@ -106,7 +106,7 @@ services:
       # (custom SQL queries / dashboards) with SQL at startup.
       - CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8123/ping"]
+      test: ["CMD", "clickhouse", "client", "-q", "SELECT 1"]
       interval: 3s
       timeout: 5s
       retries: 5
@@ -288,7 +288,7 @@ configs:
 ```
 
 <Callout type="info">
-The `newt` service runs inside the same Docker network as your other containers. It connects to your Pangolin instance and routes traffic to `backend` and `client` by their container hostnames — no host port exposure needed for Pangolin to reach them.
+The `newt` service runs inside the same Docker network as your other containers. It connects to your Pangolin instance and routes traffic to `backend` and `client` by their container hostnames (no host port exposure needed for Pangolin to reach them).
 </Callout>
 </Step>
 

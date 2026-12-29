@@ -10,6 +10,7 @@ import { BACKEND_URL } from "@/lib/const";
 import { getPlanType, getStripePrices } from "@/lib/stripe";
 import { useStripeSubscription } from "@/lib/subscription/useStripeSubscription";
 import { InvoicesSection } from "../components/InvoicesSection";
+import { cardUpdatedReturnUrl, PaymentFailedNotice } from "../PaymentFailedNotice";
 import { PlanDialog } from "../components/PlanDialog";
 import { PlanAllowances, PlanSection } from "../components/PlanSection";
 import { UsageHistorySection } from "../components/UsageHistorySection";
@@ -48,7 +49,11 @@ export function PaidPlan() {
         },
         credentials: "include",
         body: JSON.stringify({
-          returnUrl: window.location.href,
+          // A card saved while a charge is being retried is charged as soon as they are back.
+          returnUrl:
+            activeSubscription?.pastDue && flowType === "payment_method_update"
+              ? cardUpdatedReturnUrl(organizationId)
+              : window.location.href,
           organizationId,
           flowType,
         }),
@@ -83,6 +88,9 @@ export function PaidPlan() {
   }
 
   const isTrial = !!activeSubscription.isTrial;
+  // Stripe is retrying a failed renewal. The plan is still on, but it can't be changed until the
+  // charge goes through, and the renewal date Stripe reports is for a period nobody has paid for.
+  const isPastDue = !!activeSubscription.pastDue;
   const trialDaysRemaining = activeSubscription.trialDaysRemaining || 0;
   const isAnnualPlan = activeSubscription.interval === "year";
 
@@ -90,16 +98,31 @@ export function PaidPlan() {
   const planType = getPlanType(activeSubscription.planName);
   const planName = stripePlan ? `${planType} ${stripePlan.shortName}` : planType;
 
-  const priceAmount = stripePlan
-    ? new Intl.NumberFormat(locale, { style: "currency", currency: "USD", minimumFractionDigits: 0 }).format(
-        stripePlan.price
-      )
-    : null;
-  const price = priceAmount
+  const formatUsd = (amount: number) =>
+    new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+    }).format(amount);
+  // Show what the customer pays: after a promotion code or the AppSumo credit, with the list
+  // price struck through beside it.
+  const discountedAmount = activeSubscription.discountedAmount;
+  const isDiscounted = !!stripePlan && discountedAmount !== undefined && discountedAmount / 100 < stripePlan.price;
+  const priceAmount = stripePlan ? formatUsd(isDiscounted ? discountedAmount! / 100 : stripePlan.price) : null;
+  const pricePerInterval = priceAmount
     ? stripePlan?.interval === "year"
       ? t("{price}/year", { price: priceAmount })
       : t("{price}/month", { price: priceAmount })
     : null;
+  const price =
+    pricePerInterval && isDiscounted ? (
+      <>
+        <s className="mr-1.5 text-neutral-400 dark:text-neutral-500">{formatUsd(stripePlan!.price)}</s>
+        {pricePerInterval}
+      </>
+    ) : (
+      pricePerInterval
+    );
 
   const periodEnd = activeSubscription.currentPeriodEnd
     ? new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(activeSubscription.currentPeriodEnd))
@@ -107,7 +130,7 @@ export function PaidPlan() {
 
   // What happens at the end of the current period, trial status folded in.
   const getStatusLine = () => {
-    if (!periodEnd) return null;
+    if (!periodEnd || isPastDue) return null;
     if (activeSubscription.cancelAtPeriodEnd) {
       return t("Cancels on {date}.", { date: periodEnd });
     }
@@ -139,7 +162,7 @@ export function PaidPlan() {
         limit: (3000).toLocaleString(locale),
       }
     );
-    if (!periodEnd) return after;
+    if (!periodEnd || isPastDue) return after;
     if (activeSubscription.cancelAtPeriodEnd) {
       return `${t("{plan} is already set to cancel on {date}.", { plan: planName, date: periodEnd })} ${after}`;
     }
@@ -152,6 +175,7 @@ export function PaidPlan() {
   return (
     <>
       {actionError && <Alert variant="destructive">{actionError}</Alert>}
+      <PaymentFailedNotice organizationId={organizationId} />
       <PlanDialog
         open={showPlanDialog}
         onOpenChange={setShowPlanDialog}
@@ -178,9 +202,11 @@ export function PaidPlan() {
         status={getStatusLine()}
         details={<PlanAllowances subscription={activeSubscription} />}
         action={
-          <Button variant="success" onClick={handleChangePlan}>
-            {t("Change plan")}
-          </Button>
+          !isPastDue && (
+            <Button variant="success" onClick={handleChangePlan}>
+              {t("Change plan")}
+            </Button>
+          )
         }
       />
 
@@ -188,9 +214,11 @@ export function PaidPlan() {
         subscription={activeSubscription}
         planName={planType}
         overLimitAction={
-          <Button variant="success" size="sm" onClick={handleChangePlan}>
-            {t("Upgrade plan")}
-          </Button>
+          !isPastDue && (
+            <Button variant="success" size="sm" onClick={handleChangePlan}>
+              {t("Upgrade plan")}
+            </Button>
+          )
         }
       />
 
@@ -227,7 +255,9 @@ export function PaidPlan() {
           action={
             <Button
               variant="ghost"
-              onClick={handleCancelSubscription}
+              // The cancellation dialog offers plan changes, which wait for the payment; the
+              // plain portal lets them cancel a past-due subscription.
+              onClick={isPastDue ? () => createPortalSession() : handleCancelSubscription}
               disabled={isProcessing}
               className={DANGER_BUTTON}
             >

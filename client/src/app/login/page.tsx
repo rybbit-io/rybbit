@@ -3,12 +3,12 @@
 import { AuthButton } from "@/components/auth/AuthButton";
 import { AuthError } from "@/components/auth/AuthError";
 import { AuthInput } from "@/components/auth/AuthInput";
-import { SocialButtons } from "@/components/auth/SocialButtons";
+import { SocialButtons, useOidcSignInError } from "@/components/auth/SocialButtons";
 import { Turnstile } from "@/components/auth/Turnstile";
 import { TwoFactorStep } from "@/components/auth/TwoFactorStep";
 import { useExtracted } from "next-intl";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { RybbitTextLogo } from "../../components/RybbitLogo";
 import { SpinningGlobe } from "../../components/SpinningGlobe";
@@ -29,9 +29,10 @@ function LoginPage() {
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string>();
+  // Shown until the user tries again, which sets error.
+  const oidcError = useOidcSignInError();
   const [turnstileToken, setTurnstileToken] = useState<string>("");
   const [needsTwoFactor, setNeedsTwoFactor] = useState(false);
-  const router = useRouter();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,11 +68,14 @@ function LoginPage() {
         userStore.setState({
           user: data.user,
         });
-        router.push(returnTo);
+        // A document navigation, not router.push(): this page subscribed to the active organization
+        // while signed out and got a 401, and a client-side push keeps that stale result, so the
+        // home page finds no organization and shows no sites until a reload.
+        window.location.assign(returnTo);
       }
 
       if (error) {
-        setError(error.message);
+        setError(error.message || t("An error occurred during login"));
       }
     } catch (error) {
       setError(String(error));
@@ -104,7 +108,8 @@ function LoginPage() {
             <TwoFactorStep
               onVerified={user => {
                 userStore.setState({ user });
-                router.push(returnTo);
+                // A document navigation, like the password login above.
+                window.location.assign(returnTo);
               }}
               onCancel={cancelTwoFactor}
             />
@@ -159,7 +164,7 @@ function LoginPage() {
                     {t("Login")}
                   </AuthButton>
 
-                  <AuthError error={error} title={t("Error Logging In")} />
+                  <AuthError error={error ?? oidcError} title={t("Error Logging In")} />
                 </div>
               </form>
 

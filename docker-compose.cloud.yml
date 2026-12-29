@@ -2,7 +2,7 @@
 
 services:
   caddy:
-    image: caddy:2.10.0
+    image: caddy:2.11.9
     container_name: caddy
     restart: unless-stopped
     ports:
@@ -46,7 +46,7 @@ services:
       # (custom SQL queries / dashboards) with SQL at startup.
       - CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8123/ping"]
+      test: ["CMD", "clickhouse", "client", "-q", "SELECT 1"]
       interval: 3s
       timeout: 5s
       retries: 5

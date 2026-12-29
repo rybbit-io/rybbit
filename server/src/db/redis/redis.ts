@@ -1,4 +1,5 @@
 import { Redis } from "ioredis";
+import { isIP } from "node:net";
 import { createServiceLogger } from "../../lib/logger/logger.js";
 import { API_RATE_LIMIT_LUA } from "./apiRateLimitLua.js";
 import { IMPORT_LOCK_RELEASE_LUA, IMPORT_QUOTA_RESERVE_LUA } from "./importQuotaLua.js";
@@ -15,10 +16,14 @@ const REDIS_COMMAND_TIMEOUT_MS = 1000;
 // concern its own connection so, for example, session resolution never waits on
 // the heavier multi-key anomaly Lua script that runs on the same event.
 function createRedisClient(label: string): Redis {
+  const host = process.env.REDIS_HOST || "localhost";
   const client = new Redis({
-    host: process.env.REDIS_HOST || "localhost",
+    host,
     port: parseInt(process.env.REDIS_PORT || "6379", 10),
+    ...(process.env.REDIS_USERNAME ? { username: process.env.REDIS_USERNAME } : {}),
     ...(process.env.REDIS_PASSWORD ? { password: process.env.REDIS_PASSWORD } : {}),
+    // Node sends no SNI unless servername is set, and SNI must not be an IP.
+    ...(process.env.REDIS_TLS === "true" ? { tls: isIP(host) ? {} : { servername: host } } : {}),
     commandTimeout: REDIS_COMMAND_TIMEOUT_MS,
     maxRetriesPerRequest: 3,
     retryStrategy: (times: number) => Math.min(times * 200, 5000),
@@ -280,6 +285,12 @@ export async function apiRateLimitConsume(input: ApiRateLimitInput): Promise<Api
 // paths or distinct actors, where the true cardinality can reach tens of
 // thousands and a sorted set holding every member would be far too large.
 //
+// The three fixed-bucket kinds also have a read-only form (an upper-case wire
+// code), which reports the bucket without adding to it. Some rules count one
+// kind of event and must be consulted on another — "has this actor clicked
+// anything today?" is asked on a pageview, and must not be answered by counting
+// the pageview as a click.
+//
 // numberOfKeys is omitted so the key count can be passed per call. KEYS holds the
 // counter keys; ARGV is [nowMs, then (kind, member, windowMs, maxSize) per key].
 // Every key yields three results — [count, 0, 0] for rolling counters, plain
@@ -297,13 +308,16 @@ redis.defineCommand("anomalyObserve", {
       local windowMs = tonumber(ARGV[base + 3])
       local maxSize = tonumber(ARGV[base + 4])
       local out = (i - 1) * 3
-      if kind == 'h' then
+      if kind == 'h' or kind == 'H' then
         -- Only admit a new field while under the cap; already-tracked fields keep
         -- counting, so a high-cardinality flood cannot grow the hash without bound.
-        if maxSize <= 0 or redis.call('HEXISTS', key, member) == 1 or redis.call('HLEN', key) < maxSize then
-          redis.call('HINCRBY', key, member, 1)
+        -- 'H' is the read-only form: it reports the bucket without touching it.
+        if kind == 'h' then
+          if maxSize <= 0 or redis.call('HEXISTS', key, member) == 1 or redis.call('HLEN', key) < maxSize then
+            redis.call('HINCRBY', key, member, 1)
+          end
+          redis.call('PEXPIRE', key, windowMs)
         end
-        redis.call('PEXPIRE', key, windowMs)
         local total = 0
         local top = 0
         local values = redis.call('HVALS', key)
@@ -319,6 +333,16 @@ redis.defineCommand("anomalyObserve", {
         -- Plain monotonic counter inside the caller-encoded bucket; member unused.
         results[out + 1] = redis.call('INCR', key)
         redis.call('PEXPIRE', key, windowMs)
+        results[out + 2] = 0
+        results[out + 3] = 0
+      elseif kind == 'C' then
+        -- Read-only counter: the bucket's value as it stands, 0 if it never began.
+        results[out + 1] = tonumber(redis.call('GET', key) or '0')
+        results[out + 2] = 0
+        results[out + 3] = 0
+      elseif kind == 'P' then
+        -- Read-only cardinality. PFCOUNT on a missing key is 0.
+        results[out + 1] = redis.call('PFCOUNT', key)
         results[out + 2] = 0
         results[out + 3] = 0
       elseif kind == 'p' then
@@ -364,6 +388,12 @@ export interface AnomalyCounterSpec {
    * they only expire rather than trim.
    */
   kind?: "rolling" | "distribution" | "counter" | "cardinality";
+  /**
+   * Report the bucket without adding this event to it. Only the fixed-bucket
+   * kinds support it; a rolling window trims as it counts, so it has no
+   * read-only form and the flag is ignored there.
+   */
+  readOnly?: boolean;
   /** Unique per-event token (rate counters) or observed value (distinct/distribution/cardinality counters). */
   member: string;
   /** Rolling window for `rolling`; key TTL for the fixed-bucket kinds. */
@@ -403,7 +433,14 @@ export async function anomalyObserve(nowMs: number, specs: AnomalyCounterSpec[])
   const keys = specs.map(spec => spec.key);
   const args: (string | number)[] = [specs.length, ...keys, nowMs];
   for (const spec of specs) {
-    args.push(ANOMALY_KIND_CODES[spec.kind ?? "rolling"], spec.member, spec.windowMs, spec.maxSize);
+    const kind = spec.kind ?? "rolling";
+    const code = ANOMALY_KIND_CODES[kind];
+    args.push(
+      spec.readOnly && kind !== "rolling" ? code.toUpperCase() : code,
+      spec.member,
+      spec.windowMs,
+      spec.maxSize
+    );
   }
   const flat = await (redis as AnomalyRedis).anomalyObserve(...args);
   return specs.map((_, index) => ({

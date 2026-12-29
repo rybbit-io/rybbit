@@ -11,3 +11,5 @@ export * from "./annotations";
 export * from "./experimentStats";
 export * from "./permissions";
 export * from "./dpa";
+export * from "./appsumo";
+export * from "./auth";

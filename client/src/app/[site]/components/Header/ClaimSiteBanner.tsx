@@ -3,8 +3,9 @@
 import { Clock } from "lucide-react";
 import { useExtracted } from "next-intl";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useGetSite } from "../../../../api/admin/hooks/useSites";
+import { returnedFromOidc } from "../../../../components/auth/SocialButtons";
 import { Button } from "../../../../components/ui/button";
 import { useStore } from "../../../../lib/store";
 import { userStore } from "../../../../lib/userStore";
@@ -25,12 +26,13 @@ function formatRemaining(ms: number) {
 export function ClaimSiteBanner() {
   const t = useExtracted();
   const { site, privateKey } = useStore();
-  const { user } = userStore();
+  const { user, isPending } = userStore();
   const { data: siteMetadata } = useGetSite(site);
   const searchParams = useSearchParams();
 
   // OAuth signup returns here with ?claim=1 so the dialog reopens at the claim step.
   const [open, setOpen] = useState(false);
+  const shownProviderError = useRef(false);
   const [claimTarget, setClaimTarget] = useState<{
     siteId: number;
     domain: string;
@@ -63,7 +65,15 @@ export function ClaimSiteBanner() {
   };
 
   useEffect(() => {
-    if ((isUnclaimed && user && searchParams.get("claim") === "1") || resumePlan) {
+    // A refused OpenID Connect sign-in also comes back here, to explain itself.
+    // Open for it once, so the dialog stays closed after the user dismisses it,
+    // and only while the site can still be claimed, as with the Claim button,
+    // by someone who is still signed out (once the session has loaded).
+    const canClaim = isUnclaimed && !!privateKey && new Date(siteMetadata?.claimExpiresAt ?? 0).getTime() > Date.now();
+    const returnedFromProvider =
+      canClaim && !isPending && !user && returnedFromOidc(searchParams) && !shownProviderError.current;
+    if (returnedFromProvider) shownProviderError.current = true;
+    if ((isUnclaimed && user && searchParams.get("claim") === "1") || resumePlan || returnedFromProvider) {
       if (siteMetadata)
         setClaimTarget({
           siteId: siteMetadata.siteId,
@@ -72,7 +82,7 @@ export function ClaimSiteBanner() {
         });
       setOpen(true);
     }
-  }, [isUnclaimed, user, searchParams, resumePlan, siteMetadata, privateKey]);
+  }, [isUnclaimed, user, isPending, searchParams, resumePlan, siteMetadata, privateKey]);
 
   const remainingMs = siteMetadata?.claimExpiresAt ? new Date(siteMetadata.claimExpiresAt).getTime() - now : 0;
   const expired = remainingMs <= 0;

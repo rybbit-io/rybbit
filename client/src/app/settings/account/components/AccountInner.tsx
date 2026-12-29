@@ -3,10 +3,11 @@
 import { Check } from "lucide-react";
 import Link from "next/link";
 import { useExtracted } from "next-intl";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { toast } from "@/components/ui/sonner";
 import { authClient } from "@/lib/auth";
 import { useUpdateAccountSettings } from "../../../../api/admin/hooks/useAccountSettings";
+import { useLinkedAccounts } from "../../../../api/admin/hooks/useLinkedAccounts";
 import { LanguageSwitcher } from "../../../../components/LanguageSwitcher";
 import { Badge } from "../../../../components/ui/badge";
 import { Button } from "../../../../components/ui/button";
@@ -19,6 +20,7 @@ import { DangerRow, DangerZone, LedgerRow, LedgerRows, LedgerSaveBar, LedgerSect
 import { ApiKeyManager } from "./ApiKeyManager";
 import { ChangePassword } from "./ChangePassword";
 import { DeleteAccount, useHasActiveSubscription } from "./DeleteAccount";
+import { SingleSignOn } from "./SingleSignOn";
 import { TwoFactor } from "./TwoFactor";
 
 const INLINE_LINK =
@@ -32,6 +34,10 @@ export function AccountInner() {
   const t = useExtracted();
 
   const user = session.data?.user;
+  // Accounts created through a sign-in provider have no password to change.
+  // Until the list loads (or if it fails), offer the form as before.
+  const linkedAccounts = useLinkedAccounts(user?.id);
+  const hasPassword = linkedAccounts.data?.some(account => account.providerId === "credential");
   const currentName = user?.name ?? "";
   const currentEmail = user?.email ?? "";
   // Returned by the server but not part of the client's inferred session type.
@@ -246,7 +252,7 @@ export function AccountInner() {
               </div>
             </LedgerRow>
           )}
-          <LedgerRow label={t("Language")} description={t("For menus and labels.")}>
+          <LedgerRow label={t("Language")}>
             <LanguageSwitcher />
           </LedgerRow>
         </LedgerRows>
@@ -254,11 +260,19 @@ export function AccountInner() {
 
       <LedgerSection title={t("Sign-in & security")}>
         <LedgerRows>
-          <LedgerRow label={t("Password")} description={t("Used with your email to sign in.")}>
-            <div className="flex min-h-9 items-center justify-end">
-              <ChangePassword />
-            </div>
+          <LedgerRow
+            label={t("Password")}
+            description={hasPassword === false ? t("This account signs in without a password.") : undefined}
+          >
+            {hasPassword !== false && (
+              <div className="flex min-h-9 items-center justify-end">
+                <ChangePassword />
+              </div>
+            )}
           </LedgerRow>
+          <Suspense>
+            <SingleSignOn />
+          </Suspense>
           <LedgerRow
             label={t("Two-factor authentication")}
             description={t("A code from an authenticator app after your password.")}

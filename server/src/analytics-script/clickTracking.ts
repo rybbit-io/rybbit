@@ -1,5 +1,6 @@
 import { ScriptConfig, ButtonClickProperties } from "./types.js";
 import { Tracker } from "./tracking.js";
+import { truncateText } from "./utils.js";
 
 // Collapse rapid repeat clicks on the same element (spinners, configurator
 // toggles, double-clicks) into one event: cuts event-volume noise at the source
@@ -103,18 +104,18 @@ export class ClickTrackingManager {
   }
 
   private getElementText(element: HTMLElement): string | undefined {
-    const text = element.textContent?.trim().substring(0, 100);
+    const text = truncateText(element.textContent?.trim() ?? "", 100);
     if (text) return text;
 
-    const ariaLabel = element.getAttribute("aria-label")?.trim().substring(0, 100);
+    const ariaLabel = truncateText(element.getAttribute("aria-label")?.trim() ?? "", 100);
     if (ariaLabel) return ariaLabel;
 
     if (element.tagName === "INPUT") {
-      const value = (element as HTMLInputElement).value?.trim().substring(0, 100);
+      const value = truncateText((element as HTMLInputElement).value?.trim() ?? "", 100);
       if (value) return value;
     }
 
-    const title = element.getAttribute("title")?.trim().substring(0, 100);
+    const title = truncateText(element.getAttribute("title")?.trim() ?? "", 100);
     if (title) return title;
 
     return undefined;
