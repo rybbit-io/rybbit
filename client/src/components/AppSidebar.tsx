@@ -5,7 +5,7 @@ import { useExtracted } from "next-intl";
 import { useTheme } from "next-themes";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Suspense, useRef, useState } from "react";
+import { type PropsWithChildren, Suspense, useRef, useState } from "react";
 import { useGetSite } from "../api/admin/hooks/useSites";
 import { useEmbedablePage } from "../app/[site]/utils";
 import { useAdminPermission } from "../app/admin/hooks/useAdminPermission";
@@ -36,7 +36,7 @@ function AdminLink() {
   );
 }
 
-function AppSidebarContent() {
+function AppSidebarContent({ children }: PropsWithChildren) {
   const { data: session } = authClient.useSession();
   const embed = useEmbedablePage();
   const t = useExtracted();
@@ -64,6 +64,7 @@ function AppSidebarContent() {
         >
           <RybbitLogo width={24} height={18} />
         </Link>
+        {children}
         <RailLink
           href="https://rybbit.com/docs"
           icon={<BookOpen className="w-5 h-5" />}
@@ -90,10 +91,10 @@ function AppSidebarContent() {
   );
 }
 
-export function AppSidebar() {
+export function AppSidebar({ children }: PropsWithChildren) {
   return (
     <Suspense fallback={null}>
-      <AppSidebarContent />
+      <AppSidebarContent>{children}</AppSidebarContent>
     </Suspense>
   );
 }
