@@ -67,6 +67,24 @@ If your web server runs elsewhere, restrict the ports with your hosting provider
 For detailed configuration examples with Nginx, Traefik, NPM, and other reverse proxies, see our [Manual Docker Compose Setup](/docs/self-hosting-guides/self-hosting-manual) guide.
 </Callout>
 
+## Use the Docker daemon's logging settings
+
+Rybbit sets the `json-file` driver for both `backend` and `client`, keeping up to five 100 MB files per container. If your host already manages log retention through a [Docker logging driver](https://docs.docker.com/engine/logging/configure/) such as `journald`, you can let both services inherit that policy. Check the host's rotation settings first, since removing Rybbit's limits can allow logs to grow without bound.
+
+Add these [Compose resets](https://docs.docker.com/reference/compose-file/merge/#reset-value) to `docker-compose.override.yml` next to `docker-compose.yml`. If you already have an override, add each `logging` line under the corresponding service.
+
+```yaml
+services:
+  backend:
+    logging: !reset null
+  client:
+    logging: !reset null
+```
+
+Run `docker compose config` and check that neither service has a `logging` block. Then recreate the containers with `docker compose --profile with-webserver up -d` for built-in Caddy or `docker compose up -d` for your own web server.
+
+Both `setup.sh` and `update.sh` pick up the override automatically. If you specify files with `-f`, include both in order, for example `docker compose -f docker-compose.yml -f docker-compose.override.yml config`.
+
 ## Environment Variables
 
 The setup script creates a minimal `.env` file with only the essential variables:
