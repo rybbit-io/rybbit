@@ -1,8 +1,12 @@
 "use client";
 import { useWindowSize } from "@uidotdev/usehooks";
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { useExtracted } from "next-intl";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { AppSidebar } from "../../components/AppSidebar";
+import { Button } from "../../components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../../components/ui/tooltip";
 import { getMainDashboardPath, getSiteRouteContext } from "../../lib/siteRoute";
 import { useStore } from "../../lib/store";
 import { useSyncStateWithUrl } from "../../lib/urlParams";
@@ -15,11 +19,39 @@ function isMainDashboardPath(pathname: string) {
   return getSiteRouteContext(pathname).route === "main";
 }
 
+function SidebarToggle({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
+  const t = useExtracted();
+  const name = t("Rybbit Sidebar");
+  const label = expanded ? t("Collapse {name}", { name }) : t("Expand {name}", { name });
+  const Icon = expanded ? PanelLeftClose : PanelLeftOpen;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="smIcon"
+          className="text-neutral-600 hover:bg-neutral-150 dark:text-neutral-400"
+          aria-label={label}
+          aria-expanded={expanded}
+          aria-controls="site-sidebar"
+          onClick={onToggle}
+        >
+          <Icon className="size-5" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="right">{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export default function SiteLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { setSiteContext, site, privateKey } = useStore();
   const { embed, hideSidebar } = useEmbedPageOptions();
+  const [sidebarOpen, setSidebarOpen] = useState(true);
 
   // Sync store state with URL parameters
   useSyncStateWithUrl();
@@ -54,10 +86,12 @@ export default function SiteLayout({ children }: { children: React.ReactNode }) 
 
   return (
     <div className="flex flex-row h-dvh">
-      <AppSidebar />
+      <AppSidebar>
+        <SidebarToggle expanded={sidebarOpen} onToggle={() => setSidebarOpen(open => !open)} />
+      </AppSidebar>
       <div className="flex flex-1 overflow-hidden">
         {!hideSidebar && (
-          <div className="hidden md:flex">
+          <div id="site-sidebar" className="max-md:hidden" hidden={!embed && !sidebarOpen}>
             <Sidebar />
           </div>
         )}
