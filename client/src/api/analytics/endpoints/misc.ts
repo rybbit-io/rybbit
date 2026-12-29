@@ -60,7 +60,7 @@ export type PageTitleItem = {
   percentage: number;
   pageviews?: number;
   bounce_rate?: number;
-  time_on_page_seconds?: number;
+  time_on_page_seconds?: number | null;
 };
 
 export type PageTitlesPaginatedResponse = {

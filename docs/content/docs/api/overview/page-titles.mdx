@@ -79,8 +79,8 @@ Accepts all [Common Parameters](/docs/api/getting-started#common-parameters) (ti
       typeDescription: 'Range: 0-100',
     },
     time_on_page_seconds: {
-      description: 'Average time on page in seconds',
-      type: 'number',
+      description: 'Average seconds to the next pageview, capped at 1800 per view. Exit views have no next view and are left out of the average; null when every view was an exit',
+      type: 'number | null',
     },
   }}
 />

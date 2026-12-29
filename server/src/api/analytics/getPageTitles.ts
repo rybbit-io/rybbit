@@ -27,7 +27,7 @@ export type PageTitleItem = {
   percentage: number;
   pageviews?: number;
   bounce_rate?: number;
-  time_on_page_seconds?: number;
+  time_on_page_seconds?: number | null;
 };
 
 // Structure for paginated response (if/when fully paginated)
@@ -71,8 +71,8 @@ export const buildPageTitlesQuery = (
             session_id,
             page_title,
             pathname,
-            timestamp,
-            leadInFrame(timestamp) OVER (PARTITION BY session_id ORDER BY timestamp ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING) as next_timestamp
+            timestamp_ms,
+            leadInFrame(toNullable(timestamp_ms)) OVER (PARTITION BY session_id ORDER BY timestamp_ms ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING) as next_timestamp
         FROM events
         ${sessionJoin}
         WHERE
@@ -85,9 +85,10 @@ export const buildPageTitlesQuery = (
             e.session_id as session_id,
             e.page_title as page_title,
             e.pathname as pathname,
-            e.timestamp as timestamp,
+            e.timestamp_ms as timestamp_ms,
             e.next_timestamp as next_timestamp,
-            if(isNull(e.next_timestamp), 0, dateDiff('second', e.timestamp, e.next_timestamp)) as time_diff_seconds,
+            -- NULL for the session's last view, which avg() then skips
+            dateDiff('second', e.timestamp_ms, e.next_timestamp) as time_diff_seconds,
             spc.pageviews_in_session as pageviews_in_session
         FROM EventTimes e
         LEFT JOIN SessionPageCounts spc ON e.session_id = spc.session_id
@@ -97,7 +98,7 @@ export const buildPageTitlesQuery = (
             pd.page_title as value,
             -- Preserve the existing title grouping, but do not merge every untitled URL into one row.
             if(pd.page_title = '', pd.pathname, '') as untitled_pathname,
-            argMax(pd.pathname, pd.timestamp) as pathname,
+            argMax(pd.pathname, pd.timestamp_ms) as pathname,
             count(DISTINCT session_id) as unique_sessions,
             count() as pageviews,
             countIf(DISTINCT session_id, pageviews_in_session = 1) as bounced_sessions,

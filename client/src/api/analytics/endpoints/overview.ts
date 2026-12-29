@@ -37,7 +37,10 @@ export type MetricResponse = {
   percentage: number;
   pageviews?: number;
   pageviews_percentage?: number;
-  time_on_page_seconds?: number;
+  /** Average over the pageviews that were followed by another; null when none was. */
+  time_on_page_seconds?: number | null;
+  /** How many pageviews time_on_page_seconds averages. */
+  timed_pageviews?: number;
   bounce_rate?: number;
 };
 

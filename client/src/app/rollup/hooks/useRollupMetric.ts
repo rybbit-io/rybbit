@@ -53,8 +53,8 @@ export function useRollupMetric({
       hasPageviews: boolean;
       bounceNum: number; // sum of bounce_rate * count, only where reported
       bounceDenom: number; // sum of count over rows that reported bounce
-      durationNum: number; // sum of time_on_page * weight (pageviews or count)
-      durationDenom: number; // sum of those weights
+      durationNum: number; // sum of time_on_page * timed_pageviews, only where reported
+      durationDenom: number; // sum of timed_pageviews over those rows
     };
 
     const accByValue = new Map<string, Acc>();
@@ -97,10 +97,10 @@ export function useRollupMetric({
           acc.bounceDenom += row.count;
         }
 
-        if (row.time_on_page_seconds !== undefined) {
-          const weight = row.pageviews ?? row.count;
-          acc.durationNum += row.time_on_page_seconds * weight;
-          acc.durationDenom += weight;
+        // Exit views have no time on page, so a site weighs in by its timed views only.
+        if (row.time_on_page_seconds != null && row.timed_pageviews) {
+          acc.durationNum += row.time_on_page_seconds * row.timed_pageviews;
+          acc.durationDenom += row.timed_pageviews;
         }
       }
     }

@@ -30,7 +30,8 @@ type GetMetricResponse = {
 
   pageviews?: number; // pageviews of this specific page when it was an entry/exit
   pageviews_percentage?: number;
-  time_on_page_seconds?: number; // avg time on this page when it was an entry/exit
+  time_on_page_seconds?: number | null; // avg over views followed by another pageview; null when none was
+  timed_pageviews?: number; // how many views that average is over
   bounce_rate?: number; // percentage of sessions that were bounces (single pageview)
 }[];
 
@@ -44,7 +45,8 @@ type MetricItem = {
   percentage: number;
   pageviews?: number;
   pageviews_percentage?: number;
-  time_on_page_seconds?: number;
+  time_on_page_seconds?: number | null;
+  timed_pageviews?: number;
   bounce_rate?: number;
 };
 
@@ -221,7 +223,7 @@ export const buildMetricQuery = (
               hostname,
               timestamp_ms AS timestamp,
               pageviews_in_session,
-              leadInFrame(timestamp_ms) OVER (PARTITION BY session_id ORDER BY timestamp_ms ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING) as next_timestamp,
+              leadInFrame(toNullable(timestamp_ms)) OVER (PARTITION BY session_id ORDER BY timestamp_ms ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING) as next_timestamp,
               row_number() OVER (PARTITION BY session_id ORDER BY timestamp_ms ${orderDirection}) as row_num
           FROM RelevantEvents
       ),
@@ -234,7 +236,8 @@ export const buildMetricQuery = (
               next_timestamp,
               row_num,
               pageviews_in_session,
-              if(isNull(next_timestamp), 0, dateDiff('second', timestamp, next_timestamp)) as time_diff_seconds
+              -- NULL for the session's last view, which avg() and count() then skip
+              dateDiff('second', timestamp, next_timestamp) as time_diff_seconds
           FROM EventTimes
       ),
       FilteredDurations AS (
@@ -249,6 +252,7 @@ export const buildMetricQuery = (
               count(DISTINCT session_id) as unique_sessions,
               count() as visits,
               avg(if(time_diff_seconds < 0, 0, if(time_diff_seconds > 1800, 1800, time_diff_seconds))) as avg_time_on_page_seconds,
+              count(time_diff_seconds) as timed_views,
               countIf(DISTINCT session_id, pageviews_in_session = 1) as bounced_sessions
           FROM FilteredDurations
           WHERE pathname IS NOT NULL AND pathname <> ''
@@ -273,6 +277,7 @@ export const buildMetricQuery = (
         visits as pageviews,
         round((visits / sum(visits) OVER ()) * 100, 2) as pageviews_percentage,
         avg_time_on_page_seconds as time_on_page_seconds,
+        timed_views as timed_pageviews,
         round((bounced_sessions / nullIf(unique_sessions, 0)) * 100, 2) as bounce_rate
     FROM PathStats
     ORDER BY unique_sessions DESC, pathname ASC
@@ -298,9 +303,9 @@ export const buildMetricQuery = (
               e.session_id AS session_id,
               e.pathname,
               e.hostname,
-              e.timestamp,
+              e.timestamp_ms AS timestamp_ms,
               spc.pageviews_in_session,
-              leadInFrame(e.timestamp) OVER (PARTITION BY e.session_id ORDER BY e.timestamp ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING) as next_timestamp
+              leadInFrame(toNullable(e.timestamp_ms)) OVER (PARTITION BY e.session_id ORDER BY e.timestamp_ms ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING) as next_timestamp
           FROM events e
           ${aliasedSessionJoin}
           LEFT JOIN SessionPageCounts spc ON e.session_id = spc.session_id
@@ -314,10 +319,11 @@ export const buildMetricQuery = (
               session_id,
               pathname,
               hostname,
-              timestamp,
+              timestamp_ms,
               next_timestamp,
               pageviews_in_session,
-              if(isNull(next_timestamp), 0, dateDiff('second', timestamp, next_timestamp)) as time_diff_seconds
+              -- NULL for the session's last view, which avg() and count() then skip
+              dateDiff('second', timestamp_ms, next_timestamp) as time_diff_seconds
           FROM EventTimes
       ),
       PathStats AS (
@@ -327,6 +333,7 @@ export const buildMetricQuery = (
               count() as visits,
               count(DISTINCT session_id) as unique_sessions,
               avg(if(time_diff_seconds < 0, 0, if(time_diff_seconds > 1800, 1800, time_diff_seconds))) as avg_time_on_page_seconds,
+              count(time_diff_seconds) as timed_views,
               countIf(DISTINCT session_id, pageviews_in_session = 1) as bounced_sessions
           FROM PageDurations
           GROUP BY pathname
@@ -348,6 +355,7 @@ export const buildMetricQuery = (
         visits as pageviews,
         round((visits / sum(visits) OVER ()) * 100, 2) as pageviews_percentage,
         avg_time_on_page_seconds as time_on_page_seconds,
+        timed_views as timed_pageviews,
         round((bounced_sessions / nullIf(unique_sessions, 0)) * 100, 2) as bounce_rate
     FROM PathStats
     ORDER BY unique_sessions DESC, pathname ASC
