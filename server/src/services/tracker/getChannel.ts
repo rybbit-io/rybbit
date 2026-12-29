@@ -201,6 +201,7 @@ export function getChannel(referrer: string, querystring: string, hostname?: str
   // Direct traffic
   if (
     (referringDomain === "$direct" || (!referrer && !selfReferral)) &&
+    !isPaid &&
     !utmMedium &&
     !utmCampaign &&
     (!utmSource || utmSource === "direct" || utmSource === "(direct)")

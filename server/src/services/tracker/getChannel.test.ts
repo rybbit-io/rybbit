@@ -192,3 +192,17 @@ describe("getChannel - mixed-case app IDs", () => {
     expect(getChannel("", "utm_source=ph.telegra.Telegraph")).toBe("Organic Social");
   });
 });
+
+describe("getChannel - paid auto-tagging and uppercase query keys", () => {
+  it("classifies bare gclid and gad_source auto-tagging as paid instead of Direct when referrer is empty", () => {
+    expect(getChannel("", "gclid=Cj0KCQjw123")).toBe("Paid Unknown");
+    expect(getChannel("", "gad_source=1")).toBe("Paid Unknown");
+    expect(getChannel("", "GCLID=Cj0KCQjw123")).toBe("Paid Unknown");
+    expect(getChannel("", "GAD_SOURCE=1")).toBe("Paid Unknown");
+  });
+
+  it("classifies uppercase UTM query keys case-insensitively", () => {
+    expect(getChannel("", "UTM_SOURCE=google&UTM_MEDIUM=cpc")).toBe("Paid Search");
+    expect(getChannel("", "UTM_SOURCE=newsletter&UTM_MEDIUM=email")).toBe("Email");
+  });
+});
