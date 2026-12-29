@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const insert = vi.hoisted(() => vi.fn());
+// Keep a local .env from restoring the variable in the unset case.
+vi.mock("dotenv", () => ({ default: { config: vi.fn() } }));
+vi.mock("dotenv/config", () => ({}));
 vi.mock("../../db/clickhouse/clickhouse.js", () => ({ clickhouse: { insert } }));
 vi.mock("../../db/geolocation/geolocation.js", () => ({ getLocation: async () => ({}) }));
 vi.mock("../../db/geolocation/asn.js", () => ({ lookupAsn: () => undefined }));
