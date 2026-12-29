@@ -14,7 +14,7 @@ vi.mock("../userId/userIdService.js", () => ({
   },
 }));
 
-import { createBasePayload } from "./utils.js";
+import { createBasePayload, getUTMParams } from "./utils.js";
 
 const site = {
   id: "site_abc",
@@ -148,5 +148,16 @@ describe("createBasePayload", () => {
     const payload = await createBasePayload(trackingRequest({ site: { ...site, trackIp: true } as SiteConfigData }));
 
     expect(payload.storeIp).toBe(true);
+  });
+});
+
+describe("getUTMParams", () => {
+  it("matches utm_*, gclid, and gad_source keys case-insensitively", () => {
+    expect(getUTMParams("UTM_SOURCE=Google&Utm_Medium=CPC&GCLID=AbC123&GAD_SOURCE=1&foo=bar")).toEqual({
+      utm_source: "google",
+      utm_medium: "cpc",
+      gclid: "abc123",
+      gad_source: "1",
+    });
   });
 });

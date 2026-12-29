@@ -61,8 +61,9 @@ export function getUTMParams(querystring: string): Record<string, string> {
 
     // Extract UTM parameters
     for (const [key, value] of searchParams.entries()) {
-      if (key.startsWith("utm_") || key === "gclid" || key === "gad_source") {
-        params[key.toLowerCase()] = value.toLowerCase();
+      const lowerKey = key.toLowerCase();
+      if (lowerKey.startsWith("utm_") || lowerKey === "gclid" || lowerKey === "gad_source") {
+        params[lowerKey] = value.toLowerCase();
       }
     }
   } catch (e) {
