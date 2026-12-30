@@ -216,6 +216,7 @@ export default function Home() {
           variant="secondary"
           size="icon"
           onClick={goBack}
+          aria-label={t("Previous period")}
           disabled={!canGoBack(time)}
           className="rounded-r-none h-8 w-8"
         >
@@ -225,6 +226,7 @@ export default function Home() {
           variant="secondary"
           size="icon"
           onClick={goForward}
+          aria-label={t("Next period")}
           disabled={!isMounted || !canGoForward(time)}
           className="rounded-l-none -ml-px h-8 w-8"
         >
