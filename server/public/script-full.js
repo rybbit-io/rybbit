@@ -490,6 +490,25 @@
   // sessionReplay.ts
   var SAMPLE_STORAGE_KEY = "rybbit-replay-sampled";
   var FULL_SNAPSHOT_REQUEST_INTERVAL_MS = 1e4;
+  var META_EVENT_TYPE = 4;
+  var FULL_SNAPSHOT_EVENT_TYPE = 2;
+  function splitEvents(events) {
+    const sizes = events.map((event) => JSON.stringify(event).length);
+    const total = sizes.reduce((sum, size) => sum + size, 0);
+    let cut = 0;
+    let smallestDifference = Infinity;
+    let before = 0;
+    for (let i2 = 1; i2 < events.length; i2++) {
+      before += sizes[i2 - 1];
+      const difference = Math.abs(total - 2 * before);
+      const inseparable = events[i2].timestamp === events[i2 - 1].timestamp || events[i2 - 1].type === META_EVENT_TYPE && events[i2].type === FULL_SNAPSHOT_EVENT_TYPE;
+      if (!inseparable && difference < smallestDifference) {
+        cut = i2;
+        smallestDifference = difference;
+      }
+    }
+    return cut > 0 ? [events.slice(0, cut), events.slice(cut)] : [];
+  }
   function shouldSampleSession(sampleRate) {
     if (sampleRate >= 100) return true;
     if (sampleRate <= 0) return false;
@@ -689,21 +708,38 @@
       }
       await Promise.all(batches.map((batch) => this.sendOrRequeue(batch)));
     }
+    // A batch refused as too large is sent again in parts. They go one after the
+    // other, and a snapshot the server asks for waits for the last of them:
+    // events from before a snapshot belong to the session the replay is leaving.
     async sendOrRequeue(batch) {
-      try {
-        const result = await this.sendBatch(batch);
-        if (result?.stopRecording) {
+      const parts = [batch.events];
+      let needsFullSnapshot = false;
+      while (parts.length > 0 && !this.capped) {
+        const events = parts[0];
+        let result;
+        try {
+          result = await this.sendBatch({ ...batch, events });
+        } catch (error) {
+          if (!this.capped) {
+            this.requeue({ ...batch, events: parts.flat() });
+          }
+          return;
+        }
+        parts.shift();
+        if (result?.tooLarge) {
+          parts.unshift(...splitEvents(events));
+        } else if (result?.stopRecording) {
           this.stopForSizeCap();
         } else if (result?.takeFullSnapshot) {
-          this.takeFullSnapshot();
-        } else if (this.deferredSnapshotTimer !== void 0 && batch.events.some((event) => event.type === 2)) {
+          needsFullSnapshot = true;
+        } else if (events.some((event) => event.type === FULL_SNAPSHOT_EVENT_TYPE)) {
+          needsFullSnapshot = false;
           clearTimeout(this.deferredSnapshotTimer);
           this.deferredSnapshotTimer = void 0;
         }
-      } catch (error) {
-        if (!this.capped) {
-          this.requeue(batch);
-        }
+      }
+      if (needsFullSnapshot) {
+        this.takeFullSnapshot();
       }
     }
     // A failure from the same identity and page as the last queued one joins it,
@@ -917,6 +953,9 @@
       if (!response.ok) {
         if (RETRYABLE_REPLAY_STATUSES.includes(response.status)) {
           throw new Error(`Session replay batch failed with status ${response.status}`);
+        }
+        if (response.status === 413) {
+          return { tooLarge: true };
         }
         return;
       }

@@ -664,6 +664,12 @@ describe("Tracker", () => {
       await expect(sendReplayBatch(batchOfSize(10))).resolves.toBeUndefined();
     });
 
+    it("reports a batch over the body limit as too large", async () => {
+      vi.mocked(global.fetch).mockResolvedValue({ ok: false, status: 413 } as Response);
+
+      await expect(sendReplayBatch(batchOfSize(10))).resolves.toEqual({ tooLarge: true });
+    });
+
     it("passes the server's stop signal back to the recorder", async () => {
       vi.mocked(global.fetch).mockResolvedValue({
         ok: true,

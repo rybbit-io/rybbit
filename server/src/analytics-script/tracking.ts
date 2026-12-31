@@ -195,6 +195,9 @@ export class Tracker {
       if (RETRYABLE_REPLAY_STATUSES.includes(response.status)) {
         throw new Error(`Session replay batch failed with status ${response.status}`);
       }
+      if (response.status === 413) {
+        return { tooLarge: true };
+      }
       return;
     }
 

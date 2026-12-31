@@ -313,3 +313,165 @@ describe("SessionReplayRecorder full snapshot requests", () => {
     expect(takeFullSnapshot).not.toHaveBeenCalled();
   });
 });
+
+describe("SessionReplayRecorder oversized batches", () => {
+  type Batch = { userId: string; events: { type: number; data: { size: number } }[] };
+
+  let emit: (event: unknown) => void;
+  let takeFullSnapshot: ReturnType<typeof vi.fn>;
+  let recorder: SessionReplayRecorder;
+  let sendBatch: ReturnType<typeof vi.fn>;
+  let stored: number[][];
+
+  // A server that takes at most 10 units of event data per batch.
+  const receive = (batch: Batch) => {
+    if (batch.events.reduce((total, event) => total + event.data.size, 0) > 10) {
+      return { tooLarge: true };
+    }
+    stored.push(batch.events.map(event => event.data.size));
+    return { success: true };
+  };
+
+  const record = (sizes: number[]) =>
+    sizes.forEach((size, index) => emit({ type: 3, data: { size }, timestamp: 1_700_000_000_000 + index }));
+
+  beforeEach(async () => {
+    stored = [];
+    takeFullSnapshot = vi.fn();
+    window.rrweb = {
+      record: Object.assign(
+        vi.fn(options => {
+          emit = options.emit;
+          return vi.fn();
+        }),
+        { takeFullSnapshot }
+      ),
+    };
+
+    sendBatch = vi.fn(async (batch: Batch) => receive(batch));
+    recorder = new SessionReplayRecorder(config, "employee-alice", sendBatch);
+    await recorder.initialize();
+  });
+
+  afterEach(() => {
+    recorder.cleanup();
+    delete window.rrweb;
+  });
+
+  const tooLargeOnce = () => sendBatch.mockImplementationOnce(async () => ({ tooLarge: true }));
+
+  it("splits a refused batch until every part fits, in order", async () => {
+    record([6, 1, 6, 2, 9]);
+    recorder.onPageChange();
+
+    await vi.waitFor(() => expect(stored.flat()).toEqual([6, 1, 6, 2, 9]));
+    expect(sendBatch.mock.calls.every(([batch]) => batch.userId === "employee-alice" && batch.metadata)).toBe(true);
+  });
+
+  it("drops only the event that can't fit on its own", async () => {
+    record([1, 11, 2]);
+    recorder.onPageChange();
+
+    await vi.waitFor(() => expect(stored.flat()).toEqual([1, 2]));
+    const sent = sendBatch.mock.calls.length;
+
+    // Nothing is left over to retry.
+    recorder.onPageChange();
+    expect(sendBatch).toHaveBeenCalledTimes(sent);
+  });
+
+  it("isolates one huge event without halving down to it", async () => {
+    for (let i = 0; i < 40; i++) {
+      emit({ type: 3, data: { size: i === 5 ? 11 : 0, text: i === 5 ? "x".repeat(10_000) : "" }, timestamp: i });
+    }
+    recorder.onPageChange();
+
+    await vi.waitFor(() => expect(stored.flat()).toHaveLength(39));
+    // The whole batch, one part that still holds the event, and the event.
+    const refused = sendBatch.mock.calls.filter(([batch]) =>
+      batch.events.some((event: { data: { size: number } }) => event.data.size === 11)
+    );
+    expect(refused).toHaveLength(3);
+  });
+
+  it("keeps events of one millisecond, and a snapshot with its Meta event, in one part", async () => {
+    tooLargeOnce();
+    tooLargeOnce();
+    emit({ type: 3, data: { size: 1 }, timestamp: 1 });
+    emit({ type: 4, data: { size: 2 }, timestamp: 2 });
+    emit({ type: 2, data: { size: 3 }, timestamp: 3 });
+    emit({ type: 3, data: { size: 4, text: "x".repeat(100) }, timestamp: 3 });
+    recorder.onPageChange();
+
+    await vi.waitFor(() => expect(sendBatch).toHaveBeenCalledTimes(3));
+    expect(stored).toEqual([[2, 3, 4]]);
+  });
+
+  it("retries what is left, in order, when a part fails", async () => {
+    tooLargeOnce();
+    sendBatch.mockRejectedValueOnce(new Error("503"));
+    record([6, 4]);
+    recorder.onPageChange();
+    await vi.waitFor(() => expect(sendBatch).toHaveBeenCalledTimes(2));
+    // The second part must not overtake the first.
+    await Promise.resolve();
+    expect(stored).toEqual([]);
+
+    recorder.onPageChange();
+    await vi.waitFor(() => expect(stored).toEqual([[6, 4]]));
+  });
+
+  it("doesn't retry the part that was stored", async () => {
+    tooLargeOnce();
+    sendBatch.mockImplementationOnce(async (batch: Batch) => receive(batch));
+    sendBatch.mockRejectedValueOnce(new Error("503"));
+    record([6, 7]);
+    recorder.onPageChange();
+    await vi.waitFor(() => expect(sendBatch).toHaveBeenCalledTimes(3));
+    await Promise.resolve();
+
+    recorder.onPageChange();
+    await vi.waitFor(() => expect(stored).toEqual([[6], [7]]));
+  });
+
+  it("stops at the size cap without sending the other part", async () => {
+    tooLargeOnce();
+    sendBatch.mockImplementationOnce(async () => ({ success: true, stopRecording: true }));
+    record([6, 7]);
+    recorder.onPageChange();
+
+    await vi.waitFor(() => expect(recorder.isActive()).toBe(false));
+    expect(sendBatch).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't take another snapshot when a later part has one", async () => {
+    sendBatch.mockImplementation(async (batch: Batch) => {
+      const result = receive(batch);
+      return result.tooLarge || batch.events.some(event => event.type === 2)
+        ? result
+        : { success: true, takeFullSnapshot: true };
+    });
+    record([6, 5]);
+    emit({ type: 2, data: { size: 10 }, timestamp: 1_700_000_000_002 });
+    recorder.onPageChange();
+
+    await vi.waitFor(() => expect(stored).toEqual([[6], [5], [10]]));
+    expect(takeFullSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("takes a requested snapshot after the last part, once", async () => {
+    let storedBeforeSnapshot: number[][] = [];
+    takeFullSnapshot.mockImplementation(() => {
+      storedBeforeSnapshot = [...stored];
+    });
+    sendBatch.mockImplementation(async (batch: Batch) => {
+      const result = receive(batch);
+      return result.tooLarge ? result : { success: true, takeFullSnapshot: true };
+    });
+    record([6, 5]);
+    recorder.onPageChange();
+
+    await vi.waitFor(() => expect(takeFullSnapshot).toHaveBeenCalledOnce());
+    expect(storedBeforeSnapshot).toEqual([[6], [5]]);
+  });
+});
