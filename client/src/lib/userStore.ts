@@ -14,9 +14,13 @@ export const userStore = create<{
   setIsPending: isPending => set({ isPending }),
 }));
 
-authClient.getSession().then(({ data: session }) => {
-  userStore.setState({
-    user: session?.user,
-    isPending: false,
+// The server also loads this module to render pages. The visitor's cookies are not available
+// here, and the relative API URL of the self-hosted images only resolves in a browser.
+if (typeof window !== "undefined") {
+  authClient.getSession().then(({ data: session }) => {
+    userStore.setState({
+      user: session?.user,
+      isPending: false,
+    });
   });
-});
+}
