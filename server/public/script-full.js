@@ -731,7 +731,7 @@
           this.stopForSizeCap();
         } else if (result?.takeFullSnapshot) {
           needsFullSnapshot = true;
-        } else if (events.some((event) => event.type === FULL_SNAPSHOT_EVENT_TYPE)) {
+        } else if (result && events.some((event) => event.type === FULL_SNAPSHOT_EVENT_TYPE)) {
           needsFullSnapshot = false;
           clearTimeout(this.deferredSnapshotTimer);
           this.deferredSnapshotTimer = void 0;

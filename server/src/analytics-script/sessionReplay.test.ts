@@ -502,4 +502,16 @@ describe("SessionReplayRecorder oversized batches", () => {
     expect(stored).toEqual([[6], [1, 5]]);
     expect(sendBatch.mock.calls.every(([batch]) => !("needsFullSnapshot" in batch))).toBe(true);
   });
+
+  it("takes a requested snapshot when the server drops the part that has one", async () => {
+    tooLargeOnce();
+    sendBatch.mockImplementationOnce(async (batch: Batch) => ({ ...receive(batch), takeFullSnapshot: true }));
+    sendBatch.mockResolvedValueOnce(undefined);
+    record([6]);
+    emit({ type: 2, data: { size: 5 }, timestamp: 1_700_000_000_002 });
+    recorder.onPageChange();
+
+    await vi.waitFor(() => expect(takeFullSnapshot).toHaveBeenCalledOnce());
+    expect(stored).toEqual([[6]]);
+  });
 });
