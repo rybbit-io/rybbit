@@ -51,6 +51,8 @@ interface EditOrganizationMemberDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
+const toPickerValue = (iso: string | null) => (iso ? DateTime.fromISO(iso).toFormat("yyyy-MM-dd'T'HH:mm") : "");
+
 export function EditOrganizationMemberDialog({
   organizationId,
   memberId,
@@ -86,7 +88,7 @@ export function EditOrganizationMemberDialog({
     setSiteIds(value.membership.siteIds);
     setBanned(value.user.banned);
     setBanReason(value.user.banReason ?? "");
-    setBanExpires(value.user.banExpires ? DateTime.fromISO(value.user.banExpires).toFormat("yyyy-MM-dd'T'HH:mm") : "");
+    setBanExpires(toPickerValue(value.user.banExpires));
   }, [details.data, open]);
 
   const throwOnAuthError = (response: { error?: { message?: string } | null }, fallback: string) => {
@@ -129,8 +131,15 @@ export function EditOrganizationMemberDialog({
       });
 
       if (value.user.id !== currentUserId) {
-        if (banned) {
-          const expiry = banExpires ? DateTime.fromFormat(banExpires, "yyyy-MM-dd'T'HH:mm") : null;
+        // The picker drops seconds and the UTC offset, so an untouched expiry is taken from the stored one.
+        const expiryEdited = banExpires !== toPickerValue(value.user.banExpires);
+        const banEdited = !value.user.banned || expiryEdited || banReason !== (value.user.banReason ?? "");
+        if (banned && banEdited) {
+          const expiry = !banExpires
+            ? null
+            : expiryEdited
+              ? DateTime.fromFormat(banExpires, "yyyy-MM-dd'T'HH:mm")
+              : DateTime.fromISO(value.user.banExpires!);
           if (expiry && (!expiry.isValid || expiry <= DateTime.now())) {
             throw new Error(t("Ban expiry must be in the future"));
           }
@@ -140,7 +149,7 @@ export function EditOrganizationMemberDialog({
             banExpiresIn: expiry ? Math.ceil(expiry.diffNow("seconds").seconds) : undefined,
           });
           throwOnAuthError(response, t("Failed to ban user"));
-        } else if (value.user.banned) {
+        } else if (!banned && value.user.banned) {
           const response = await authClient.admin.unbanUser({ userId: value.user.id });
           throwOnAuthError(response, t("Failed to unban user"));
         }
