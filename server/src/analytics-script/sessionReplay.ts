@@ -95,6 +95,10 @@ declare global {
   }
 }
 
+// A batch to retry. `needsFullSnapshot` is what the server asked for when it
+// stored the parts before it, and isn't sent.
+type FailedReplayBatch = SessionReplayBatch & { needsFullSnapshot?: boolean };
+
 export class SessionReplayRecorder {
   private config: ScriptConfig;
   private isRecording: boolean = false;
@@ -107,7 +111,7 @@ export class SessionReplayRecorder {
   // Batches whose send failed, each kept as it was built so a retry after
   // identify(), clearUserId() or a navigation still carries the identity and
   // page it was recorded under.
-  private failedBatches: SessionReplayBatch[] = [];
+  private failedBatches: FailedReplayBatch[] = [];
   private batchTimer?: number;
   private lastFullSnapshotRequestAt = -Infinity;
   private deferredSnapshotTimer?: number;
@@ -323,9 +327,8 @@ export class SessionReplayRecorder {
   // A batch refused as too large is sent again in parts. They go one after the
   // other, and a snapshot the server asks for waits for the last of them:
   // events from before a snapshot belong to the session the replay is leaving.
-  private async sendOrRequeue(batch: SessionReplayBatch): Promise<void> {
+  private async sendOrRequeue({ needsFullSnapshot = false, ...batch }: FailedReplayBatch): Promise<void> {
     const parts = [batch.events];
-    let needsFullSnapshot = false;
 
     while (parts.length > 0 && !this.capped) {
       const events = parts[0];
@@ -334,7 +337,7 @@ export class SessionReplayRecorder {
         result = await this.sendBatch({ ...batch, events });
       } catch (error) {
         if (!this.capped) {
-          this.requeue({ ...batch, events: parts.flat() });
+          this.requeue({ ...batch, events: parts.flat(), needsFullSnapshot });
         }
         return;
       }
@@ -361,10 +364,11 @@ export class SessionReplayRecorder {
 
   // A failure from the same identity and page as the last queued one joins it,
   // so an outage retries one batch per flush rather than one per failed send.
-  private requeue(batch: SessionReplayBatch): void {
+  private requeue(batch: FailedReplayBatch): void {
     const last = this.failedBatches[this.failedBatches.length - 1];
     if (last && last.userId === batch.userId && JSON.stringify(last.metadata) === JSON.stringify(batch.metadata)) {
       last.events = last.events.concat(batch.events);
+      last.needsFullSnapshot ||= batch.needsFullSnapshot;
       return;
     }
     this.failedBatches.push(batch);

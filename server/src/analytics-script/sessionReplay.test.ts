@@ -474,4 +474,32 @@ describe("SessionReplayRecorder oversized batches", () => {
     await vi.waitFor(() => expect(takeFullSnapshot).toHaveBeenCalledOnce());
     expect(storedBeforeSnapshot).toEqual([[6], [5]]);
   });
+
+  it("takes a requested snapshot after the retry when a later part fails", async () => {
+    tooLargeOnce();
+    sendBatch.mockImplementationOnce(async (batch: Batch) => ({ ...receive(batch), takeFullSnapshot: true }));
+    sendBatch.mockRejectedValueOnce(new Error("503"));
+    record([6, 5]);
+    recorder.onPageChange();
+    await vi.waitFor(() => expect(sendBatch).toHaveBeenCalledTimes(3));
+    await Promise.resolve();
+    expect(takeFullSnapshot).not.toHaveBeenCalled();
+
+    // The retry fails too, after a new batch that it is then joined to.
+    let failRetry = () => {};
+    sendBatch.mockImplementationOnce(() => new Promise((_, reject) => (failRetry = () => reject(new Error("503")))));
+    sendBatch.mockRejectedValueOnce(new Error("503"));
+    record([1]);
+    recorder.onPageChange();
+    await vi.waitFor(() => expect(sendBatch).toHaveBeenCalledTimes(5));
+    await Promise.resolve();
+    failRetry();
+    await Promise.resolve();
+    expect(takeFullSnapshot).not.toHaveBeenCalled();
+    recorder.onPageChange();
+
+    await vi.waitFor(() => expect(takeFullSnapshot).toHaveBeenCalledOnce());
+    expect(stored).toEqual([[6], [1, 5]]);
+    expect(sendBatch.mock.calls.every(([batch]) => !("needsFullSnapshot" in batch))).toBe(true);
+  });
 });

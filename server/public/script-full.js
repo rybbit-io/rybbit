@@ -711,9 +711,8 @@
     // A batch refused as too large is sent again in parts. They go one after the
     // other, and a snapshot the server asks for waits for the last of them:
     // events from before a snapshot belong to the session the replay is leaving.
-    async sendOrRequeue(batch) {
+    async sendOrRequeue({ needsFullSnapshot = false, ...batch }) {
       const parts = [batch.events];
-      let needsFullSnapshot = false;
       while (parts.length > 0 && !this.capped) {
         const events = parts[0];
         let result;
@@ -721,7 +720,7 @@
           result = await this.sendBatch({ ...batch, events });
         } catch (error) {
           if (!this.capped) {
-            this.requeue({ ...batch, events: parts.flat() });
+            this.requeue({ ...batch, events: parts.flat(), needsFullSnapshot });
           }
           return;
         }
@@ -748,6 +747,7 @@
       const last = this.failedBatches[this.failedBatches.length - 1];
       if (last && last.userId === batch.userId && JSON.stringify(last.metadata) === JSON.stringify(batch.metadata)) {
         last.events = last.events.concat(batch.events);
+        last.needsFullSnapshot || (last.needsFullSnapshot = batch.needsFullSnapshot);
         return;
       }
       this.failedBatches.push(batch);
