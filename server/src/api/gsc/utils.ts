@@ -4,6 +4,7 @@ import { db } from "../../db/postgres/postgres.js";
 import { gscConnections } from "../../db/postgres/schema.js";
 import { eq } from "drizzle-orm";
 import { SECRET } from "../../lib/const.js";
+import { claimExpiryIso as utcIso } from "../../services/sites/claimExpiry.js";
 
 // How long a signed OAuth state remains valid (15 minutes).
 const GSC_STATE_TTL_MS = 15 * 60 * 1000;
@@ -85,7 +86,7 @@ export async function refreshGSCToken(siteId: number, requestLogger: FastifyBase
     }
 
     // Check if token is expired (with 5 minute buffer)
-    const expiresAt = new Date(connection.expiresAt);
+    const expiresAt = new Date(utcIso(connection.expiresAt)!);
     const now = new Date();
     const fiveMinutesFromNow = new Date(now.getTime() + 5 * 60 * 1000);
 

@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo, useState, useRef } from "react";
-import { DateTime } from "luxon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -30,6 +29,7 @@ import {
 import { GetSiteImportsResponse } from "@/api/admin/endpoints";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { IS_CLOUD } from "@/lib/const";
+import { parseUtcTimestamp } from "@/lib/dateTimeUtils";
 import { CsvParser } from "@/lib/import/csvParser";
 import { PlausibleCsvParser } from "@/lib/import/plausibleParser";
 import { ImportPlatform } from "@/types/import";
@@ -349,7 +349,7 @@ export function ImportManager({ siteId, disabled }: ImportManagerProps) {
                     const isRunning = isImportRunning(imp);
                     const statusInfo = getStatusInfo(imp);
                     const StatusIcon = statusInfo.icon;
-                    const startedAt = DateTime.fromSQL(imp.startedAt).toFormat("MMM dd, yyyy HH:mm");
+                    const startedAt = parseUtcTimestamp(imp.startedAt).toFormat("MMM dd, yyyy HH:mm");
 
                     return (
                       <TableRow key={imp.importId}>

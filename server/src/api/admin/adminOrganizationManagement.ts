@@ -183,7 +183,8 @@ export async function getAdminOrganizationMember(
         role: found.systemRole,
         banned: found.banned ?? false,
         banReason: found.banReason,
-        banExpires: found.banExpires,
+        // Better Auth's own pg pool stores dates in the server's local time, not UTC.
+        banExpires: found.banExpires && new Date(found.banExpires).toISOString(),
       },
       membership: {
         id: found.memberId,

@@ -70,6 +70,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("signGSCState / verifyGSCState", () => {
@@ -265,6 +266,39 @@ describe("refreshGSCToken", () => {
 
     expect(await refreshGSCToken(1, loggerStub())).toBe("fresh-token");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  // Postgres returns "YYYY-MM-DD HH:MM:SS.mmm" in UTC, with no offset.
+  const stored = (msFromNow: number) =>
+    new Date(Date.now() + msFromNow).toISOString().replace("T", " ").replace("Z", "");
+
+  it("refreshes an expired token on a server west of UTC", async () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: "fresh-token", expires_in: 3600 }),
+      }))
+    );
+    state.connections = [
+      { siteId: 1, accessToken: "old-token", refreshToken: "r1", expiresAt: stored(-60 * 60 * 1000) },
+    ];
+
+    expect(await refreshGSCToken(1, loggerStub())).toBe("fresh-token");
+  });
+
+  it("keeps a fresh token on a server east of UTC", async () => {
+    vi.stubEnv("TZ", "Asia/Tokyo");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    state.connections = [
+      { siteId: 1, accessToken: "stored-token", refreshToken: "r1", expiresAt: stored(60 * 60 * 1000) },
+    ];
+
+    expect(await refreshGSCToken(1, loggerStub())).toBe("stored-token");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("returns null and logs when Google rejects the refresh", async () => {

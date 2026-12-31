@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ invalidateSitesAccessCache: vi.fn() }));
 
@@ -17,6 +17,7 @@ vi.mock("../../lib/auth-utils.js", () => ({
 import { sql as pgClient } from "../../db/postgres/postgres.js";
 import {
   deleteAdminOrganizationMember,
+  getAdminOrganizationMember,
   getAdminOrganizationOptions,
   updateAdminOrganizationMember,
   updateAdminSubscriptionOverride,
@@ -110,6 +111,38 @@ beforeEach(async () => {
       ('m_member','org_new','u_member','member',true);
     INSERT INTO "member_site_access" ("member_id","site_id") VALUES ('m_member',2);
   `);
+});
+
+describe("admin organization member detail", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ["UTC", "2030-01-10T09:00:00.000Z"],
+    ["Asia/Tokyo", "2030-01-10T00:00:00.000Z"],
+  ])("returns a ban expiry with its offset on a server in %s", async (tz, expected) => {
+    vi.stubEnv("TZ", tz);
+    await (pgClient as any).exec(
+      `UPDATE "user" SET "banned" = true, "banExpires" = '2030-01-10 09:00:00' WHERE "id" = 'u_member'`
+    );
+    const reply = replyStub();
+    await getAdminOrganizationMember(
+      requestStub({ params: { organizationId: "org_new", memberId: "m_member" } }),
+      reply
+    );
+
+    expect(reply.body.user.banExpires).toBe(expected);
+  });
+
+  it("returns null for a permanent ban", async () => {
+    await (pgClient as any).exec(`UPDATE "user" SET "banned" = true WHERE "id" = 'u_member'`);
+    const reply = replyStub();
+    await getAdminOrganizationMember(
+      requestStub({ params: { organizationId: "org_new", memberId: "m_member" } }),
+      reply
+    );
+
+    expect(reply.body.user.banExpires).toBeNull();
+  });
 });
 
 describe("admin subscription overrides", () => {
