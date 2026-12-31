@@ -9,6 +9,38 @@ const SAMPLE_STORAGE_KEY = "rybbit-replay-sampled";
 // too; this covers the snapshot's own round trip and a retry.
 const FULL_SNAPSHOT_REQUEST_INTERVAL_MS = 10_000;
 
+// rrweb's EventType.Meta (the page's size) and the FullSnapshot that follows it.
+const META_EVENT_TYPE = 4;
+const FULL_SNAPSHOT_EVENT_TYPE = 2;
+
+/**
+ * Cuts a batch that is over the body limit in two, as close to half its size as
+ * it can. Returns nothing when it can't be cut, which drops it: the server
+ * orders events of the same millisecond by their place in the batch, and a
+ * snapshot can't be shown without the Meta event before it.
+ */
+function splitEvents(events: SessionReplayEvent[]): SessionReplayEvent[][] {
+  const sizes = events.map(event => JSON.stringify(event).length);
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+
+  let cut = 0;
+  let smallestDifference = Infinity;
+  let before = 0;
+  for (let i = 1; i < events.length; i++) {
+    before += sizes[i - 1];
+    const difference = Math.abs(total - 2 * before);
+    const inseparable =
+      events[i].timestamp === events[i - 1].timestamp ||
+      (events[i - 1].type === META_EVENT_TYPE && events[i].type === FULL_SNAPSHOT_EVENT_TYPE);
+    if (!inseparable && difference < smallestDifference) {
+      cut = i;
+      smallestDifference = difference;
+    }
+  }
+
+  return cut > 0 ? [events.slice(0, cut), events.slice(cut)] : [];
+}
+
 /**
  * Determines if this session should have replay enabled based on sample rate.
  * Uses sessionStorage to persist the decision for the entire browser session.
@@ -63,6 +95,10 @@ declare global {
   }
 }
 
+// A batch to retry. `needsFullSnapshot` is what the server asked for when it
+// stored the parts before it, and isn't sent.
+type FailedReplayBatch = SessionReplayBatch & { needsFullSnapshot?: boolean };
+
 export class SessionReplayRecorder {
   private config: ScriptConfig;
   private isRecording: boolean = false;
@@ -75,7 +111,7 @@ export class SessionReplayRecorder {
   // Batches whose send failed, each kept as it was built so a retry after
   // identify(), clearUserId() or a navigation still carries the identity and
   // page it was recorded under.
-  private failedBatches: SessionReplayBatch[] = [];
+  private failedBatches: FailedReplayBatch[] = [];
   private batchTimer?: number;
   private lastFullSnapshotRequestAt = -Infinity;
   private deferredSnapshotTimer?: number;
@@ -288,31 +324,51 @@ export class SessionReplayRecorder {
     await Promise.all(batches.map(batch => this.sendOrRequeue(batch)));
   }
 
-  private async sendOrRequeue(batch: SessionReplayBatch): Promise<void> {
-    try {
-      const result = await this.sendBatch(batch);
-      if (result?.stopRecording) {
+  // A batch refused as too large is sent again in parts. They go one after the
+  // other, and a snapshot the server asks for waits for the last of them:
+  // events from before a snapshot belong to the session the replay is leaving.
+  private async sendOrRequeue({ needsFullSnapshot = false, ...batch }: FailedReplayBatch): Promise<void> {
+    const parts = [batch.events];
+
+    while (parts.length > 0 && !this.capped) {
+      const events = parts[0];
+      let result: SessionReplayBatchResult | void;
+      try {
+        result = await this.sendBatch({ ...batch, events });
+      } catch (error) {
+        if (!this.capped) {
+          this.requeue({ ...batch, events: parts.flat(), needsFullSnapshot });
+        }
+        return;
+      }
+      parts.shift();
+
+      if (result?.tooLarge) {
+        parts.unshift(...splitEvents(events));
+      } else if (result?.stopRecording) {
         this.stopForSizeCap();
       } else if (result?.takeFullSnapshot) {
-        this.takeFullSnapshot();
-      } else if (this.deferredSnapshotTimer !== undefined && batch.events.some(event => event.type === 2)) {
+        needsFullSnapshot = true;
+      } else if (result && events.some(event => event.type === FULL_SNAPSHOT_EVENT_TYPE)) {
         // The server accepted a snapshot without asking for another.
+        needsFullSnapshot = false;
         clearTimeout(this.deferredSnapshotTimer);
         this.deferredSnapshotTimer = undefined;
       }
-    } catch (error) {
-      if (!this.capped) {
-        this.requeue(batch);
-      }
+    }
+
+    if (needsFullSnapshot) {
+      this.takeFullSnapshot();
     }
   }
 
   // A failure from the same identity and page as the last queued one joins it,
   // so an outage retries one batch per flush rather than one per failed send.
-  private requeue(batch: SessionReplayBatch): void {
+  private requeue(batch: FailedReplayBatch): void {
     const last = this.failedBatches[this.failedBatches.length - 1];
     if (last && last.userId === batch.userId && JSON.stringify(last.metadata) === JSON.stringify(batch.metadata)) {
       last.events = last.events.concat(batch.events);
+      last.needsFullSnapshot ||= batch.needsFullSnapshot;
       return;
     }
     this.failedBatches.push(batch);

@@ -166,6 +166,8 @@ export interface SessionReplayBatchResult {
   stopRecording?: boolean;
   /** The server needs a full snapshot to move the replay to a new session. */
   takeFullSnapshot?: boolean;
+  /** The batch was refused with 413: nothing was stored, smaller ones may fit. */
+  tooLarge?: boolean;
 }
 
 export interface SessionReplayBatch {
