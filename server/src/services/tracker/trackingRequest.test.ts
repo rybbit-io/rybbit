@@ -97,6 +97,25 @@ describe("resolveTrackingRequest", () => {
     });
   });
 
+  it("allows payload overrides for the legacy @rybbit/node api_key in the body", async () => {
+    mocks.checkApiKey.mockResolvedValue({
+      valid: true,
+      statements: { ingest: ["write"] },
+    });
+
+    const resolved = await resolveTrackingRequest(
+      request({ "user-agent": "ServerSDK/1.0" }),
+      payload({ api_key: "rb_test", ip_address: "203.0.113.10", user_agent: "Mozilla/5.0 Chrome/120 Safari/537.36" })
+    );
+
+    expect(mocks.checkApiKey).toHaveBeenCalledWith(expect.anything(), { siteId: 42, apiKey: "rb_test" });
+    expect(resolved).toMatchObject({
+      ipAddress: "203.0.113.10",
+      userAgent: "Mozilla/5.0 Chrome/120 Safari/537.36",
+      trustedServerSideIngestion: true,
+    });
+  });
+
   it("degrades an under-scoped bearer to untrusted client-side traffic", async () => {
     mocks.checkApiKey.mockResolvedValue({
       valid: true,

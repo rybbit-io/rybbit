@@ -55,19 +55,25 @@ export interface TrackingRequest {
 }
 
 /**
- * Whether a bearer token authorises this request to declare its own client IP
- * and user agent.
+ * Whether a credential authorises this request to declare its own client IP
+ * and user agent: an `Authorization: Bearer` token, or the legacy `api_key`
+ * body field the published @rybbit/node SDK sends.
  *
- * An under-scoped bearer degrades to untrusted client-side traffic (no 4xx) —
+ * An under-scoped credential degrades to untrusted client-side traffic (no 4xx) —
  * this is a public ingestion endpoint, not an authenticated API.
  */
-export async function isTrustedServerSideIngestion(request: FastifyRequest, siteId: number): Promise<boolean> {
+export async function isTrustedServerSideIngestion(
+  request: FastifyRequest,
+  siteId: number,
+  legacyApiKey?: string
+): Promise<boolean> {
   const authHeader = request.headers["authorization"];
-  if (typeof authHeader !== "string" || !authHeader.startsWith("Bearer ")) {
+  const hasBearer = typeof authHeader === "string" && authHeader.startsWith("Bearer ");
+  if (!hasBearer && !legacyApiKey) {
     return false;
   }
 
-  const apiKeyResult = await checkApiKey(request, { siteId });
+  const apiKeyResult = await checkApiKey(request, hasBearer ? { siteId } : { siteId, apiKey: legacyApiKey });
   return apiKeyResult.valid && hasScope(apiKeyResult.statements, { resource: "ingest", action: "write" });
 }
 
@@ -89,7 +95,7 @@ export async function resolveTrackingRequest(
   if (!site) return null;
 
   const lookupAsn = createAsnLookup();
-  const trustedServerSideIngestion = await isTrustedServerSideIngestion(request, site.siteId);
+  const trustedServerSideIngestion = await isTrustedServerSideIngestion(request, site.siteId, payload.api_key);
 
   const requestIpAddress = resolveClientIp(request, { firstPartyProxy: site.firstPartyProxy, lookupAsn });
   const requestUserAgent = getRequestUserAgent(request.headers);
