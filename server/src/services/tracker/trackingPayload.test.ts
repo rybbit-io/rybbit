@@ -79,3 +79,19 @@ describe("the page metadata limits on an ingested payload", () => {
     expect(result.success && truncateUrlForStorage(result.data)).toBe(result.success && result.data);
   });
 });
+
+describe("the legacy @rybbit/node api_key field", () => {
+  // The published SDK sends api_key in the body; the strict schemas used to
+  // reject every event it sent with "Unrecognized key(s): 'api_key'".
+  it("accepts api_key on pageview and custom_event payloads", () => {
+    expect(pageview({ api_key: "rb_test" }).success).toBe(true);
+    expect(
+      trackingPayloadSchema.safeParse({
+        type: "custom_event",
+        site_id: "site_abc",
+        event_name: "signup",
+        api_key: "rb_test",
+      }).success
+    ).toBe(true);
+  });
+});

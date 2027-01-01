@@ -386,9 +386,11 @@ export async function checkApiKey(
   req: FastifyRequest,
   // fresh: resolve the user's site role from the database rather than this
   // worker's short-lived cache — for permissions that change something.
-  options: { organizationId?: string; siteId?: string | number; fresh?: boolean }
+  // apiKey: a credential carried outside the headers/query (the legacy
+  // @rybbit/node SDK sends it in the tracking payload body).
+  options: { organizationId?: string; siteId?: string | number; fresh?: boolean; apiKey?: string }
 ): Promise<BearerAuthResult> {
-  const apiKey = resolveBearerTokenFromRequest(req);
+  const apiKey = options.apiKey ?? resolveBearerTokenFromRequest(req);
   if (!apiKey) {
     return { valid: false, role: null, statements: null };
   }

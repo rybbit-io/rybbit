@@ -23,6 +23,8 @@ const identifyPayloadSchema = z.object({
   user_id: z.string().min(1).max(255),
   ip_address: z.string().ip().optional(),
   user_agent: z.string().max(512).optional(),
+  // Legacy @rybbit/node credential, as in trackingPayload.ts.
+  api_key: z.string().max(255).optional(),
   traits: z
     .record(z.unknown())
     .optional()
@@ -70,7 +72,8 @@ export async function handleIdentify(request: FastifyRequest, reply: FastifyRepl
       });
     }
 
-    const { site_id, anonymous_id, user_id, traits, is_new_identify, ip_address, user_agent } = validationResult.data;
+    const { site_id, anonymous_id, user_id, traits, is_new_identify, ip_address, user_agent, api_key } =
+      validationResult.data;
 
     // Get site configuration
     const siteConfiguration = await siteConfig.getConfig(site_id);
@@ -92,7 +95,8 @@ export async function handleIdentify(request: FastifyRequest, reply: FastifyRepl
     // visitor. Otherwise anyone who knew a visitor's IP and user agent could
     // point that visitor's fingerprint at a user id of their choosing.
     const trustedOverride =
-      (ip_address !== undefined || user_agent !== undefined) && (await isTrustedServerSideIngestion(request, siteId));
+      (ip_address !== undefined || user_agent !== undefined) &&
+      (await isTrustedServerSideIngestion(request, siteId, api_key));
 
     const anonymousId = anonymous_id
       ? await userIdService.generateUserIdFromClientId(anonymous_id, siteId)

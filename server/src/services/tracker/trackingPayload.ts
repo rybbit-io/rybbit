@@ -42,6 +42,11 @@ const baseEventFields = {
   visitor_id: z.string().min(1).max(64).optional(),
   ip_address: z.string().ip().optional(),
   user_agent: z.string().max(512).optional(),
+  // Legacy credential: the published @rybbit/node SDK sends its API key in
+  // the payload body instead of an Authorization header. Accepting it here
+  // (and verifying it in trackingRequest.ts) keeps that SDK working; the
+  // field is never stored on the event.
+  api_key: z.string().max(255).optional(),
   // Bounds come from the Bot Signal contract, so appending a signal bit widens
   // the accepted mask with it. Hard-coding the bound is how the 12th bit
   // (squareScreen = 2048) came to fail validation and drop the whole event.
