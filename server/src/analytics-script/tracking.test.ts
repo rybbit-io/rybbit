@@ -581,6 +581,43 @@ describe("Tracker", () => {
       consoleSpy.mockRestore();
     });
 
+    it("accepts 255 UTF-16 units after trimming the user ID", () => {
+      const id = "中".repeat(255);
+      tracker.identify(`  ${id}  `);
+
+      expect(window.localStorage.setItem).toHaveBeenCalledWith(`${config.namespace}-user-id`, id);
+      expect(JSON.parse(vi.mocked(global.fetch).mock.calls[0][1]!.body as string).user_id).toBe(id);
+    });
+
+    it.each([null, "known"])("rejects a 256-unit ID and keeps the previous ID (%s)", previous => {
+      vi.mocked(window.localStorage.getItem).mockReturnValue(previous);
+      tracker = new Tracker(config);
+      const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      tracker.identify("😀".repeat(128));
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(window.localStorage.setItem).not.toHaveBeenCalled();
+      expect(window.localStorage.removeItem).not.toHaveBeenCalled();
+      expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining("255"));
+      consoleSpy.mockRestore();
+
+      tracker.trackPageview();
+      const body = JSON.parse(vi.mocked(global.fetch).mock.calls[0][1]!.body as string);
+      expect(body.type).toBe("pageview");
+      expect(body.user_id).toBe(previous ?? undefined);
+    });
+
+    it("discards a stored ID over 255 units before the first pageview", () => {
+      vi.mocked(window.localStorage.getItem).mockReturnValue("a".repeat(256));
+      tracker = new Tracker(config);
+      tracker.trackPageview();
+
+      const body = JSON.parse(vi.mocked(global.fetch).mock.calls[0][1]!.body as string);
+      expect(body.type).toBe("pageview");
+      expect(body).not.toHaveProperty("user_id");
+      expect(window.localStorage.removeItem).toHaveBeenCalledWith(`${config.namespace}-user-id`);
+    });
+
     it("should clear user ID", () => {
       const updateReplayUserId = vi.fn();
       (

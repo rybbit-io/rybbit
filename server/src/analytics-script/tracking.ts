@@ -11,7 +11,7 @@ import {
   FormSubmitProperties,
   InputChangeProperties,
 } from "./types.js";
-import { findMatchingPattern, truncateText } from "./utils.js";
+import { findMatchingPattern, MAX_USER_ID_LENGTH, readStoredUserId, truncateText } from "./utils.js";
 import { SessionReplayRecorder } from "./sessionReplay.js";
 import { getBotScore, getBotSignalMask } from "./botSignals.js";
 import { getTrackedPathname } from "./url.js";
@@ -137,10 +137,7 @@ export class Tracker {
 
   private loadUserId(): void {
     try {
-      const storedUserId = localStorage.getItem(`${this.config.namespace}-user-id`);
-      if (storedUserId) {
-        this.customUserId = storedUserId;
-      }
+      this.customUserId = readStoredUserId(this.config.namespace);
     } catch (e) {
       // localStorage not available
     }
@@ -520,12 +517,17 @@ export class Tracker {
   }
 
   identify(userId: string, traits?: Record<string, unknown>): void {
-    if (typeof userId !== "string" || userId.trim() === "") {
+    const trimmedUserId = typeof userId === "string" ? userId.trim() : "";
+    if (!trimmedUserId) {
       console.error("User ID must be a non-empty string");
       return;
     }
+    if (trimmedUserId.length > MAX_USER_ID_LENGTH) {
+      console.error(`User ID must be at most ${MAX_USER_ID_LENGTH} characters`);
+      return;
+    }
 
-    this.customUserId = userId.trim();
+    this.customUserId = trimmedUserId;
     try {
       localStorage.setItem(`${this.config.namespace}-user-id`, this.customUserId);
     } catch (e) {

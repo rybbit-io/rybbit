@@ -1,3 +1,16 @@
+// Matches the user_id limit on /identify and /track.
+export const MAX_USER_ID_LENGTH = 255;
+
+export function readStoredUserId(namespace: string): string | null {
+  const key = `${namespace}-user-id`;
+  const userId = localStorage.getItem(key);
+  if (!userId) return null;
+  if (userId.length <= MAX_USER_ID_LENGTH) return userId;
+
+  localStorage.removeItem(key);
+  return null;
+}
+
 /**
  * Convert wildcard pattern to regex
  */

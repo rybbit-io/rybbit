@@ -1,5 +1,5 @@
 import { ScriptConfig } from "./types.js";
-import { parseJsonSafely } from "./utils.js";
+import { parseJsonSafely, readStoredUserId } from "./utils.js";
 import { getTrackedPathname } from "./url.js";
 
 const FEATURE_FLAG_REQUEST_TIMEOUT_MS = 2000;
@@ -41,7 +41,7 @@ function getOrCreateVisitorId(namespace: string): string {
 
 function getIdentifiedUserId(namespace: string): string | undefined {
   try {
-    return localStorage.getItem(`${namespace}-user-id`) || undefined;
+    return readStoredUserId(namespace) || undefined;
   } catch (e) {
     return undefined;
   }
