@@ -156,10 +156,10 @@ export function toTimeQuery(args: TimeArgs): Record<string, string | number | un
       );
     }
     // The API expects a [start, end) window in minutes-ago, oldest first.
-    return { past_minutes_start: args.past_minutes, past_minutes_end: 0 };
+    return { past_minutes_start: args.past_minutes, past_minutes_end: 0, time_zone: args.time_zone };
   }
   if (!args.start_date && !args.end_date) {
-    return {};
+    return { time_zone: args.time_zone };
   }
   return {
     start_date: args.start_date,

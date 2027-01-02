@@ -129,6 +129,11 @@ describe("mcp endpoint", () => {
           return { data: { sessions: 100, pageviews: 250 } };
         });
 
+        fastify.get("/sites/:siteId/overview/time-series", async request => {
+          captured.query = request.query as Record<string, unknown>;
+          return { data: [] };
+        });
+
         fastify.get("/sites/:siteId/metric", async () => {
           return { data: { data: [{ value: "/pricing", count: 40, percentage: 40 }], totalCount: 1 } };
         });
@@ -511,6 +516,21 @@ describe("mcp endpoint", () => {
       time_zone: "UTC",
     });
     expect(captured.query).not.toHaveProperty("past_minutes_start");
+  });
+
+  it("get_overview_timeseries keeps time_zone for a trailing window and for all time", async () => {
+    await callTool(app, "get_overview_timeseries", { site_id: 5, past_minutes: 1440, time_zone: "Europe/Paris" });
+    expect(captured.query).toMatchObject({
+      past_minutes_start: "1440",
+      past_minutes_end: "0",
+      time_zone: "Europe/Paris",
+    });
+
+    await callTool(app, "get_overview_timeseries", { site_id: 5, time_zone: "Asia/Kolkata" });
+    expect(captured.query).toMatchObject({ bucket: "day", time_zone: "Asia/Kolkata" });
+
+    await callTool(app, "get_overview_timeseries", { site_id: 5, past_minutes: 1440 });
+    expect(captured.query).not.toHaveProperty("time_zone");
   });
 
   it("rejects mixing past_minutes with an explicit date range instead of silently picking one", async () => {
