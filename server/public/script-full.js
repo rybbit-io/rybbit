@@ -5,6 +5,15 @@
   var __publicField = (obj, key, value) => __defNormalProp(obj, typeof key !== "symbol" ? key + "" : key, value);
 
   // utils.ts
+  var MAX_USER_ID_LENGTH = 255;
+  function readStoredUserId(namespace) {
+    const key = `${namespace}-user-id`;
+    const userId = localStorage.getItem(key);
+    if (!userId) return null;
+    if (userId.length <= MAX_USER_ID_LENGTH) return userId;
+    localStorage.removeItem(key);
+    return null;
+  }
   function patternToRegex(pattern) {
     const REGEX_PREFIX = "re:";
     if (pattern.startsWith(REGEX_PREFIX)) {
@@ -108,7 +117,7 @@
   }
   function getIdentifiedUserId(namespace) {
     try {
-      return localStorage.getItem(`${namespace}-user-id`) || void 0;
+      return readStoredUserId(namespace) || void 0;
     } catch (e2) {
       return void 0;
     }
@@ -865,10 +874,7 @@
     }
     loadUserId() {
       try {
-        const storedUserId = localStorage.getItem(`${this.config.namespace}-user-id`);
-        if (storedUserId) {
-          this.customUserId = storedUserId;
-        }
+        this.customUserId = readStoredUserId(this.config.namespace);
       } catch (e2) {
       }
     }
@@ -1164,11 +1170,16 @@
       this.track("input_change", "", properties);
     }
     identify(userId, traits) {
-      if (typeof userId !== "string" || userId.trim() === "") {
+      const trimmedUserId = typeof userId === "string" ? userId.trim() : "";
+      if (!trimmedUserId) {
         console.error("User ID must be a non-empty string");
         return;
       }
-      this.customUserId = userId.trim();
+      if (trimmedUserId.length > MAX_USER_ID_LENGTH) {
+        console.error(`User ID must be at most ${MAX_USER_ID_LENGTH} characters`);
+        return;
+      }
+      this.customUserId = trimmedUserId;
       try {
         localStorage.setItem(`${this.config.namespace}-user-id`, this.customUserId);
       } catch (e2) {
